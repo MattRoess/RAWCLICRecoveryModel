@@ -5,13 +5,15 @@ Optimized sequential recovery model engine (`RecoveryModelOptimized`).
 @Author: Adrien Perello / Harmjan de Vries
 @Date: 24.03.2024
 
-Upstream origin: FutuRaM-Project/FutuRaM-Recovery-Model
+Upstream origin (original solver code ONLY): FutuRaM-Project/FutuRaM-Recovery-Model
     https://github.com/FutuRaM-Project/FutuRaM-Recovery-Model
-    Licensed under the MIT License — Copyright (c) 2026 FutuRaM Project.
+    MIT License — Copyright (c) 2026 FutuRaM Project (strictly restricted to the
+    original upstream recovery-model solver code; does NOT apply to any other code,
+    stages, Monte Carlo modules, database, or tools in RAWCLICRecoveryModel).
     Methodology report: de Vries et al. (2026), https://doi.org/10.5281/zenodo.23342083
 
-Modifications in RAWCLICRecoveryModel: Copyright © 2026 Empa, Matthias Roesslein
-(CC BY 4.0 for Empa additions; MIT License retained for upstream code).
+Empa modifications & all surrounding RAWCLICRecoveryModel code:
+    Copyright © 2026 Empa, Matthias Roesslein (CC BY 4.0; see LICENSE).
 """
 # %%
 import numpy as np

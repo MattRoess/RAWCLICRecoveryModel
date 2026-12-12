@@ -133,19 +133,26 @@ python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt
 
 ## Licence
 
-The code and the documentation written for this repository are licensed under
+All code, pipeline stages (`00`–`05`, `99`, `stages/`), Monte Carlo and sampling modules,
+validation and mass-balance modules, common process/material/TC database and tools (`src/recovery_db.py`,
+`data/database/`, `tools/`), test suites (`tests/`), case workbooks, and documentation written for
+this repository are the original work of **Empa, Matthias Roesslein** (`Copyright © 2026 Empa,
+Matthias Roesslein`) and are licensed under
 [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)
 (CC BY 4.0): you may share and adapt them, commercially too, as long as you give credit,
-link to the licence and say if you changed anything. The full text is in
-[LICENSE](LICENSE), and every Python file written for this repository carries the notice
-`Copyright © 2026 Empa, Matthias Roesslein`.
+link to the licence and say if you changed anything. The full text is in [LICENSE](LICENSE).
 
-**Not covered by CC BY 4.0 (third-party licences retained):**
-- The two upstream model engines `src/recovery_model_LA.py` and `src/recovery_model_optimized.py`
-  and the test fixture `data/reference/basic_test/` originate from
+**Strictly restricted third-party licences (not applied to any other code in this repository):**
+- **MIT License — strictly limited to the pure upstream recovery-model solver code only:**
+  Only the unmodified upstream portions of the two received solver engines
+  (`src/recovery_model_LA.py` and `src/recovery_model_optimized.py`) and the received test fixture
+  `data/reference/basic_test/` originate from
   [FutuRaM-Project/FutuRaM-Recovery-Model](https://github.com/FutuRaM-Project/FutuRaM-Recovery-Model)
-  under the **MIT License** (`Copyright (c) 2026 FutuRaM Project`), with subsequent Empa modifications
-  documented in `documentation/DEFECTS.md`. Methodology paper: de Vries, H., Perello-y-Bestard, A.,
+  under the **MIT License** (`Copyright (c) 2026 FutuRaM Project`). The MIT License does **not**
+  apply to any other file, stage, Monte Carlo module, database, tool, or documentation in this
+  repository; subsequent Empa modifications to those two solver files remain
+  `Copyright © 2026 Empa, Matthias Roesslein` (CC BY 4.0) and are documented in
+  `documentation/DEFECTS.md`. Upstream methodology paper: de Vries, H., Perello-y-Bestard, A.,
   Yamamoto, T., Istrate, R., Barbarossa, V., & Mogollón, J. M. (2026),
   https://doi.org/10.5281/zenodo.23342083 (CC BY 4.0).
 - `doc/User guide.docx` (Harmjan de Vries) and the journal article in `documentation/BatteryStudy/`
