@@ -49,7 +49,7 @@ import sys
 # Run under the project interpreter whatever was typed, and put the repo
 # root on the path. Must come before any third-party import.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from src.bootstrap import ensure_venv
+from src.bootstrap import ensure_venv, venv_python
 ensure_venv()
 
 import glob
@@ -61,7 +61,7 @@ from src.params_schema import ParameterError, current
 from src.upstream import cases_to_run
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-PYTHON = os.path.join(ROOT, '.venv', 'bin', 'python')
+PYTHON = venv_python()
 LAYERS = ['Layer 1', 'Layer 2', 'Layer 3', 'Layer 4']
 
 

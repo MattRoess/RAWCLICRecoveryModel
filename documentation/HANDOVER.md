@@ -2739,3 +2739,52 @@ every case: no figure read them.
 
 **What he has to do:** press Run on 05 again; it overwrites the 96 figures of `own_mechanical` with the new lines. Nothing
 else changed in the numbers.
+
+---
+
+## 2026-12-11 (03:48 CET, `mac-mini.home`) — Gemini session readiness handover
+
+**No code, data, or figures were modified; no tests or pipeline runs were executed.** Read `../GEMINI.md`, `../CLAUDE.md`, `README.md`, `documentation/HANDOVER.md`, `documentation/CASES.md`, `documentation/DECISIONS.md`, `documentation/DEFECTS.md`, `src/params_schema.py`, the study wrappers (`02`–`05`, `99`), `stages/01`–`03`, and core modules (`src/monte_carlo.py`, `src/sampling.py`, `src/upstream.py`, `src/figure_style.py`), and verified file modification dates on disk.
+
+### Verified state on disk (superseding the 2026-10-09 handover)
+
+- **Code:** Latest code modifications are `2026-10-09 12:16` (`src/upstream.py`, `src/plot_monte_carlo.py`, `05_combine_cases.py`) and `2026-10-09 11:39–11:41` (`src/params_schema.py`, `params.xlsx`). `.git` points to `/Users/rm/gitdirs/RAWCLICRecoveryModel.git`.
+- **Upstream export:** `../RAWCLICStockAndFlow/data/processed/battery_recovery_draws_by_chemistry/` was re-exported on `2026-10-12` (`inflow` 12:22, `outflow` 12:50, `collected` 13:18), replacing the mixed Oct 8/Oct 9 export recorded above.
+- **Completed full runs on `2026-10-12` (`variants = 'tc_set=own; sodium_route=mechanical'`, `years = '2020-2070, 5'`, `draws = 200,000`):**
+  - `02_electronics.py` (`bev_electronics_wiring`, `bev_electronics_boards`): `13:38–13:40`
+  - `03_tractionmotors.py` (`tractionmotor`): `13:47–13:48`
+  - `04_batteries.py` (`battery_lfp`, `battery_lmfp`, `battery_nmc_high`, `battery_sodium`, `battery_solid_state`): `13:53–14:22`
+  - `05_combine_cases.py` (`figures/combined/S1..S3/own_mechanical/`): `14:25–14:33`
+- **Variants not yet run to disk:** `tc_set=BAU`, `tc_set=REC`, and `sodium_route=mechanical_direct` have no output directories under `data/battery_*/output_data/` or `figures/combined/`.
+
+### Active settings (`src/params_schema.py`) & environment (`requirements.txt`)
+
+- `run.data_folder = 'data/tractionmotor'`, `run.scenario = ''`, `run.years = '2020-2070, 5'`, `run.engine = 'optimized'`, `run.variants = 'tc_set=own; sodium_route=mechanical'`, `run.working_unit = 'kg'`.
+- `data.upstream_root = '../RAWCLICStockAndFlow'`, `data.draws = 200_000`.
+- `monte_carlo.sum_to_one = 'condition'`, `monte_carlo.memory_budget_gb = 8.0`, `monte_carlo.seed = 0`.
+- `combine.cases`: all 8 active cases (`bev_electronics_wiring`, `bev_electronics_boards`, 5 battery chemistry cases, `tractionmotor`) across 8 metals (`copper`, `nickel`, `cobalt`, `lithium`, `neodymium`, `praseodymium`, `dysprosium`, `terbium`).
+- Pinned environment: `pandas==3.0.5`, `numpy==2.5.2`, `scipy==1.18.0`, `networkx==3.6.1`, `openpyxl==3.1.5`, `matplotlib==3.11.1`, `pytest==9.1.1` (predates `FigureTests` and `StatisticalTests`).
+
+### Open items & gaps vs. newer RAWCLIC standing rules (awaiting Matthias's priorities)
+
+1. **Coefficients & legacy files:** Placeholder TCs remain in `bev_electronics_wiring` (`20/24`), `bev_electronics_boards` (`47/52`), `carcomposition_mockup` (`556`), and battery `own` (`90` placeholder rows in 2030 / borrowing `REC` for route splits, pyro, direct, sodium). Legacy `data/battery` and pre-Oct-12 `figures/combined/S1..S3/*.png` (`Sep 30` / `Oct 9`) remain on disk.
+2. **Project independence (`CLAUDE.md` §6, Nov 8 rule):** `src/upstream.py` reads `.npy` exports directly from `../RAWCLICStockAndFlow` rather than project-local `data/raw/`.
+3. **MC & reporting details:** Shared coefficient identities across the five battery cases share the same RNG stream (`correlation = 1.0` in `05`); `convergence.png` and `sensitivity.png` do not split ramping years; redrawing figures requires re-solving MC; `STUDIES['batteries']['figures.resources']` plots `Cu, Ni, Co, Li` only (`Fe, P, Mn, Na, C, Al` not included).
+4. **Figures & shared test packages:** Predates `FigureTests` (Luciole font, USWDS Grade 60 palette, A4 layout checks) and `StatisticalTests`.
+5. **Licensing (open since 2026-10-07):** How to mark the two received engines (`src/recovery_model_LA.py`, `src/recovery_model_optimized.py`).
+
+### Ready for next step
+
+Ready to start modifications as soon as Matthias specifies the list and order of changes. No code changes, new folders, runs, or commits until explicitly approved.
+
+---
+
+## 2026-12-12 (07:15 CET) — Option A engine consolidation & common recovery database
+
+**Full details in [`documentation/gemini/HANDOVER.md`](gemini/HANDOVER.md) and [`documentation/DESIGN_recovery_database.md`](DESIGN_recovery_database.md).**
+
+- **Decision (Matthias, 2026-12-12):** Option A — keep `RAWCLICRecoveryModel` as the **single** recovery model engine across all products, supporting both a fast simplified dataset tier now and the full verified model later, backed by one common Process / Material / TC database (`data/database/`).
+- **Phase 1 done:** Ported `_key_depth` from `RAWCLICHeatPumps` (`2026-12-11`) into `src/validate_inputs.py`, added explicit duplicate-key `ERROR` validation (`_check_no_duplicates`), ported Windows `.venv\Scripts\python.exe` + `os.chdir(root)` into `src/bootstrap.py` (+ `99_check_all.py`), and added FutuRaM Project MIT License attribution (`Copyright (c) 2026 FutuRaM Project`) + Zenodo methodology citation (`https://doi.org/10.5281/zenodo.23342083`) to `src/recovery_model_LA.py`, `src/recovery_model_optimized.py`, `README.md`, and `documentation/README.md`.
+- **Phase 2 core done:** Built `src/recovery_db.py`, `tools/build_recovery_db.py`, and `tools/fill_case_from_db.py`; seeded `data/database/` (`materials.csv`: 3,344 rows metals-first; `processes.csv`: 31 rows; `transfer_coefficients.csv`: 1,060 rows with explicit status; `recovery_database.xlsx`).
+- **Verified:** Added `tests/test_recovery_db.py` (5 tests); full `99_check_all.py --code` passes (8 of 8 suites, 173 tests).
+- **Next:** Plug in and run the simplified target dataset (Phase 3), then complete the full Monte Carlo & statistical audit (`../StatisticalTests`) + `../FigureTests` upgrade (Phase 4).

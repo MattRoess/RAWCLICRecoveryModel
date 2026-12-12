@@ -140,8 +140,13 @@ link to the licence and say if you changed anything. The full text is in
 [LICENSE](LICENSE), and every Python file written for this repository carries the notice
 `Copyright © 2026 Empa, Matthias Roesslein`.
 
-**Not covered by it:** the two model engines `src/recovery_model_LA.py` and
-`src/recovery_model_optimized.py` and the test case `data/reference/basic_test/`, all as this
-project received them (the engines carry changes made here); the user guide
-`doc/User guide.docx` (Harmjan de Vries); and the journal article in
-`documentation/BatteryStudy/`. They stay under the terms of whoever holds the rights to them.
+**Not covered by CC BY 4.0 (third-party licences retained):**
+- The two upstream model engines `src/recovery_model_LA.py` and `src/recovery_model_optimized.py`
+  and the test fixture `data/reference/basic_test/` originate from
+  [FutuRaM-Project/FutuRaM-Recovery-Model](https://github.com/FutuRaM-Project/FutuRaM-Recovery-Model)
+  under the **MIT License** (`Copyright (c) 2026 FutuRaM Project`), with subsequent Empa modifications
+  documented in `documentation/DEFECTS.md`. Methodology paper: de Vries, H., Perello-y-Bestard, A.,
+  Yamamoto, T., Istrate, R., Barbarossa, V., & Mogollón, J. M. (2026),
+  https://doi.org/10.5281/zenodo.23342083 (CC BY 4.0).
+- `doc/User guide.docx` (Harmjan de Vries) and the journal article in `documentation/BatteryStudy/`
+  stay under the terms of their respective rights holders.

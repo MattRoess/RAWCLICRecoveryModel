@@ -119,6 +119,28 @@ def _known_keys(composition: pd.DataFrame) -> dict[str, set[str]]:
             for name, column in zip(LAYER_NAMES, LAYERS)}
 
 
+def _key_depth(row: pd.Series, target_depth: int) -> int:
+    """
+    The layer a coefficient's `Input_layer_key` is read at: its own `Input_layer`.
+
+    Added 2026-12-12 (ported from Biborka Boga's 2026-12-11 fix in
+    RAWCLICHeatPumps). `_what_reaches` and `_check_nothing_strands` used to read
+    the input key one layer above the target, always. That held for skeleton rows
+    keyed on the immediate parent, but failed for rows keyed further up
+    (product -> material) or within the same layer (component -> component,
+    material -> material, DEFECTS.md 2.5 -- e.g. metal refining routes keyed on
+    each material regardless of component). The engines read the key at the row's
+    own `Input_layer` (`src/process_join.py`), so those rows moved mass while
+    validation falsely flagged them as stranded.
+
+    An `Input_layer` that is not a known layer name falls back to the layer above
+    the target; the invalid name itself is reported in `check`.
+    """
+    depth_of = {name: depth for depth, name in enumerate(LAYER_NAMES)}
+    layer = str(row.get('Input_layer', '')).strip()
+    return depth_of[layer] if layer in depth_of else max(target_depth - 1, 0)
+
+
 def _what_reaches(paths: list[tuple], tcs: pd.DataFrame,
                   entered: set) -> dict[str, set]:
     """
@@ -149,6 +171,9 @@ def _what_reaches(paths: list[tuple], tcs: pd.DataFrame,
     exists to protect mass that is actually there. A BLANK coefficient is
     treated as open -- a number nobody has written yet must not switch a check
     off, and an unfilled table is refused elsewhere anyway.
+
+    THE INPUT KEY IS READ AT THE ROW'S OWN `Input_layer` (`_key_depth`), matching
+    `src/process_join.py` -- not always one layer above the target.
     """
     depth_of = {name: depth for depth, name in enumerate(LAYER_NAMES)}
     values = (pd.to_numeric(tcs['value'], errors='coerce')
@@ -165,22 +190,22 @@ def _what_reaches(paths: list[tuple], tcs: pd.DataFrame,
                       str(row['Output_FlowID']).strip(),
                       depth_of[layer],
                       str(row['TC_target_key']),
-                      str(row['Input_layer_key'])))
+                      str(row['Input_layer_key']),
+                      _key_depth(row, depth_of[layer])))
 
     reach = {flow: set(range(len(paths))) for flow in entered}
     moving = True
     while moving:                          # a fixed point; the graph is tiny
         moving = False
-        for source, target, depth, key, parent_key in moves:
+        for source, target, depth, key, parent_key, parent_depth in moves:
             arrived = reach.setdefault(target, set())
             for index in list(reach.get(source, ())):
                 path = paths[index]
                 if path[depth] != key:
                     continue
-                if parent_key and '*' not in parent_key:
-                    parent = path[depth - 1] if depth else ''
-                    if parent != parent_key:
-                        continue
+                if parent_key and '*' not in parent_key \
+                        and path[parent_depth] != parent_key:
+                    continue
                 if index not in arrived:
                     arrived.add(index)
                     moving = True
@@ -219,10 +244,16 @@ def _check_nothing_strands(processes: pd.DataFrame | None,
     THE MATCHING RULE IS THE ENGINE'S
     ---------------------------------
     A row covers a resource when its target key names the resource and its
-    input key names the resource's parent -- or is blank or a wildcard, which
-    both mean "whatever the parent is". That is the same precedence the engine
+    input key names what the resource sits in at the row's own `Input_layer` --
+    or is blank or a wildcard, which both mean "whatever sits there". That is
+    the join `src/process_join.py` makes, and the same precedence the engine
     applies (DEFECTS.md 2.3), stated once here for coverage rather than for
     which row wins.
+
+    Changed 2026-12-12 (ported from RAWCLICHeatPumps 2026-12-11): the input key
+    used to be compared with the layer directly above the target, rejecting valid
+    rows keyed further up (`product -> material`) or on the same layer
+    (`component -> component`, `material -> material`, DEFECTS.md 2.5).
     """
     if processes is None or 'Input_FlowID' not in tcs.columns:
         return []
@@ -252,29 +283,31 @@ def _check_nothing_strands(processes: pd.DataFrame | None,
             if layer not in depth_of:
                 continue                   # already reported as an unknown layer
             depth = depth_of[layer]
-            covered, anywhere = set(), set()
+            # What each row leaving at this layer covers, by its target key: the
+            # input key it needs, read at the row's own `Input_layer` -- or none,
+            # for a blank or a wildcard, which match whatever sits there.
+            rules: dict[str, list[tuple[str, int]]] = {}
             for _, row in leaving[leaving['TC_target_layer'].astype(str)
                                   .str.strip() == layer].iterrows():
                 target, parent = str(row['TC_target_key']), str(row['Input_layer_key'])
-                if not parent or '*' in parent:
-                    anywhere.add(target)
-                else:
-                    covered.add((parent, target))
+                rules.setdefault(target, []).append(
+                    ('' if not parent or '*' in parent else parent,
+                     _key_depth(row, depth)))
 
             # The resources this layer defines: rows whose deepest filled layer
             # is this one. A deeper row is a sub-quantity of one of them and is
             # carried along by whatever moves its parent.
-            here = set()
+            stranded = set()
             for index in reach.get(flow, ()):
                 path = paths[index]
                 if not path[depth] or any(path[deeper] for deeper in
                                           range(depth + 1, len(LAYERS))):
                     continue
-                here.add((path[depth - 1] if depth else '', path[depth]))
-
-            stranded = sorted((parent, child) for parent, child in here
-                              if child not in anywhere
-                              and (parent, child) not in covered)
+                if any(not parent or path[at] == parent
+                       for parent, at in rules.get(path[depth], ())):
+                    continue
+                stranded.add((path[depth - 1] if depth else '', path[depth]))
+            stranded = sorted(stranded)
 
             if not stranded:
                 continue
@@ -494,10 +527,63 @@ def _check_residual_headroom(tcs: pd.DataFrame) -> list[Problem]:
     return problems
 
 
+_OPTIONAL_DIMS = ['Year', 'Scenario', 'Location', 'additionalSpecification']
+_DUPLICATE_KEYS = (
+    ('inputs.csv', ['Stock/Flow ID', 'Substance_main_parent']),
+    ('composition.csv', ['Stock/ID', *LAYERS]),
+    ('TCs', ['Input_FlowID', 'Input_layer', 'Input_layer_key',
+             'Output_FlowID', 'TC_target_layer', 'TC_target_key']),
+)
+
+
+def _check_no_duplicates(inputs: pd.DataFrame, composition: pd.DataFrame,
+                         tcs: pd.DataFrame) -> list[Problem]:
+    """
+    Refuse duplicate key rows rather than silently dropping or double-counting them.
+
+    Upstream FutuRaM-Recovery-Model added `.drop_duplicates()` on selected tables
+    on 2026-10-09. Silently dropping duplicates can hide conflicting numbers or
+    accidental double-entries in a workbook, so we reject duplicate keys loudly
+    at validation time instead.
+    """
+    problems: list[Problem] = []
+    for (label, base_keys), frame in zip(_DUPLICATE_KEYS, (inputs, composition, tcs)):
+        if frame.empty:
+            continue
+        dims = [col for col in _OPTIONAL_DIMS if col in frame.columns]
+        keys = [col for col in dims + base_keys if col in frame.columns]
+        if not keys:
+            continue
+        normalised = frame[keys].apply(lambda col: col.astype(str).str.strip())
+        dup_mask = normalised.duplicated(keep=False)
+        if not dup_mask.any():
+            continue
+        first_dups = normalised[normalised.duplicated(keep='first')].drop_duplicates()
+        examples = [
+            ' / '.join(val for val in row if val)
+            for row in first_dups.head(5).itertuples(index=False, name=None)
+        ]
+        more = f' ... and {len(first_dups) - 5} more' if len(first_dups) > 5 else ''
+        problems.append(Problem(
+            'ERROR', '-',
+            f"{label}: {int(dup_mask.sum())} row(s) share duplicate keys "
+            f"({len(first_dups)} unique duplicate key(s)): "
+            f"{', '.join(examples)}{more}.\n"
+            f"          Remove the duplicate rows rather than letting the solve "
+            f"double-count or silently drop one."))
+    return problems
+
+
 def check(folder: str, tables: dict | None = None,
           selection: dict | None = None) -> list[Problem]:
     """Every problem with a case's three tables. Empty means clean."""
     inputs, composition, tcs = _load(folder, tables, selection)
+
+    # Catch duplicate key rows early so they never silently double-count mass
+    # or trigger confusing downstream rest/sum-to-1 errors.
+    duplicate_problems = _check_no_duplicates(inputs, composition, tcs)
+    if duplicate_problems:
+        return duplicate_problems
 
     # The engine derives a `rest` child for every parent whose known children
     # fall short (src/rest.py), so `rest` is a legitimate key in TCs.csv -- and

@@ -16,6 +16,7 @@ rather than from anyone's recollection.
 | [DIALOG.md](DIALOG.md) | The whole conversation, both sessions merged in time order, 2026-08-17 to 2026-09-30. What was said; what was run is in `git log`. |
 | [FAILURES.md](FAILURES.md) | What Claude got wrong, when, who caught it and what now stops it. Six recurring patterns at the end. |
 | [DESIGN_tc_table.md](DESIGN_tc_table.md) | How to build the TC table so that sum-to-1 holds by construction. Proposal, with a worked example in `data/reference/template`. **Both cases now have tables built this way** — what they lack is measured numbers, not structure. See CASES.md for the rules as implemented. |
+| **[DESIGN_recovery_database.md](DESIGN_recovery_database.md)** | **Common Process, Material & TC Database (`data/database/`):** schema, metals-first ordering, placeholder/ambiguity guards, and how `tools/build_recovery_db.py` + `tools/fill_case_from_db.py` populate any product's `case.xlsx` uniformly. |
 | [DESIGN_04_01_carcomposition.md](DESIGN_04_01_carcomposition.md) | What it would take to read stage 04_01 (car composition) as well as 04_02. Effort estimate, layer mapping, and a made-up TC table on the real component and material names. **Built 2026-08-21** — see `data/carcomposition_mockup`, and the document's own record of what building it proved the estimate had wrong. |
 | [DESIGN_monte_carlo.md](DESIGN_monte_carlo.md) | The design problem for the Monte Carlo version: architecture, the compute budget, sampling asymmetric triangulars, and how to sample under the sum-to-1 constraint. **Built 2026-08-20** — see `src/monte_carlo.py`. |
 | [HANDOVER.md](HANDOVER.md) | Picking the work back up: where both pipelines stand, what is real and what is a placeholder, what changed upstream and what did not, what to do next, what will bite you, and how to work with this user. |
@@ -24,9 +25,10 @@ rather than from anyone's recollection.
 | [PARAMETER_REFERENCE.md](PARAMETER_REFERENCE.md) | Every setting, its current value, and what changing it does. Generated from `src/params_schema.py` — do not edit by hand; edit the settings file. |
 
 The input file format is specified in `../doc/User guide.docx` (Harmjan de
-Vries, 21-11-2024). That document is the authority on the input schema and is
-still accurate. It does not describe model behaviour, which is what
-MODEL_MECHANICS.md covers.
+Vries, 21-11-2024) and the upstream FutuRaM methodology technical report
+(de Vries et al., 2026, https://doi.org/10.5281/zenodo.23342083). Those documents
+define the hierarchical MFA equations and input schema; MODEL_MECHANICS.md covers
+the exact implementation behaviour and Empa extensions.
 
 ## Everything is a file you press Run on
 

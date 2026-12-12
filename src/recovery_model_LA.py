@@ -1,8 +1,17 @@
 # -*- coding: utf-8 -*-
 """
+Linear-algebra recovery model engine (`RecoveryModelLA`).
 
 @Author: Adrien Perello / Harmjan de Vries
 @Date: 24.03.2024
+
+Upstream origin: FutuRaM-Project/FutuRaM-Recovery-Model
+    https://github.com/FutuRaM-Project/FutuRaM-Recovery-Model
+    Licensed under the MIT License — Copyright (c) 2026 FutuRaM Project.
+    Methodology report: de Vries et al. (2026), https://doi.org/10.5281/zenodo.23342083
+
+Modifications in RAWCLICRecoveryModel: Copyright © 2026 Empa, Matthias Roesslein
+(CC BY 4.0 for Empa additions; MIT License retained for upstream code).
 """
 # %%
 import numpy as np

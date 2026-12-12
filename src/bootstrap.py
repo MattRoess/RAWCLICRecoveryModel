@@ -24,6 +24,11 @@ same command under the right one. `python x.py`, `python3 x.py`, an absolute
 path to some other interpreter, or a Run button in an editor all end up in the
 same place.
 
+It also moves to the project root. Relative paths in `src/params_schema.py`
+(`run.data_folder`, `data.upstream_root`, `figures.out_dir`) are written from
+there, whereas editors such as PyCharm start `stages/01_check_inputs.py` inside
+`stages/` unless configured otherwise.
+
 This module imports nothing but the standard library, on purpose: it has to be
 able to run under the *wrong* interpreter, which by definition cannot import
 anything else.
@@ -44,6 +49,8 @@ def project_root() -> str:
 
 def venv_python() -> str:
     """Where the project interpreter should be."""
+    if os.name == 'nt':
+        return os.path.join(project_root(), '.venv', 'Scripts', 'python.exe')
     return os.path.join(project_root(), '.venv', 'bin', 'python')
 
 
@@ -56,19 +63,24 @@ def ensure_venv() -> None:
     in which case the caller fails later with its own message rather than
     being silently redirected somewhere worse.
     """
-    # Always make the repo root importable, however the script was invoked.
+    # Always make the repo root importable and current, however the script was invoked.
     root = project_root()
     if root not in sys.path:
         sys.path.insert(0, root)
+    os.chdir(root)
 
     if os.environ.get(GUARD):
         return
 
     target = venv_python()
     if not os.path.exists(target):
+        create = ('  python -m venv .venv\n'
+                  '  .venv\\Scripts\\python.exe -m pip install -r requirements.txt'
+                  if os.name == 'nt' else
+                  '  python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt')
         print(f'No interpreter at {target}.\n'
               f'Create it with:\n'
-              f'  python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt',
+              f'{create}',
               file=sys.stderr)
         return
 
@@ -76,4 +88,8 @@ def ensure_venv() -> None:
         return
 
     os.environ[GUARD] = '1'
+    if os.name == 'nt':
+        # Windows has no exec that replaces the current process in-place.
+        import subprocess
+        raise SystemExit(subprocess.call([target, *sys.argv]))
     os.execv(target, [target, *sys.argv])
