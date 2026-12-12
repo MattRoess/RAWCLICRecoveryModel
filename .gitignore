@@ -27,6 +27,12 @@ venv/
 !.vscode/settings.json
 .DS_Store
 
+# --- Unpublished / raw external datasets (NEVER commit to public GitHub) ---
+# Raw imported datasets and unpublished product cases stay strictly local /
+# iCloud-synced and must never be pushed to the public repository.
+data/raw/
+data/heat_pump*/
+
 # --- Data ---
 # The input tables ARE the work, so every case folder is tracked. Only the
 # generated outputs are ignored.

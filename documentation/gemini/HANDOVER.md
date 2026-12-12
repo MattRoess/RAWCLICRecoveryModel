@@ -1,8 +1,11 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-12 07:15 CET  
-**Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`)  
+**Last updated:** 2026-12-12 07:22 CET  
+**Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified recovery model (`RAWCLICRecoveryModel`)** for all products. Do **not** maintain duplicated copies of `src/` or `stages/` inside product-specific repositories such as `RAWCLICHeatPumps`.
+
+> **CRITICAL DATA CONFIDENTIALITY RULE (Matthias, 2026-12-12):**  
+> All heat pump data under `/Users/rm/Documents/GitHub/RAWCLICHeatPumpData/` is **UNPUBLISHED**. `MattRoess/RAWCLICRecoveryModel` is a **PUBLIC** GitHub repository — **by all means NEVER commit or push any unpublished heat pump data (composition, inflows, TCs, or outputs) to GitHub.** `.gitignore` now explicitly ignores `data/raw/` and `data/heat_pump*/`. Also never add unpublished heat-pump TCs into a tracked `data/database/` file on a public repo without explicit approval / separating private vs. public DB overlays.
 
 ---
 
@@ -41,14 +44,23 @@
 
 ## 2. Immediate Next Steps (Pick Up Here Next Session)
 
-### Step A — Plug In & Run the Simplified Target Dataset (Phase 3, Immediate Priority)
-1. Confirm with Matthias **which simplified dataset to run first** (e.g., heat pump `scenario_1_simplified`) and **where its raw input files live** (Biborka's `25.11.2026` composition workbook with `Steel_HPs`, `process_levels.xlsx`, inflow series, and any filled steel/Cu/Al TC sheets `Steel_TC_split` / `Cu_TC_split`).
-2. Add the heat-pump refining processes (`steelmaking / EAF`, `copper_refining / smelter`, `aluminium_remelting`) and their literature TCs to `data/database/` (rebuilding `data/database/recovery_database.xlsx` + CSVs).
-3. Upgrade `tools/make_skeleton.py` (or add a clean companion generator) to absorb the product-agnostic conveniences from `RAWCLICHeatPumps`:
+### Step A — Plug In & Run the Simplified Heat Pump Dataset Locally (Phase 3, Immediate Priority)
+1. **Verified local source of unpublished heat-pump data (NEVER push to GitHub):**
+   - `/Users/rm/Documents/GitHub/RAWCLICHeatPumpData/RAWCLICHeatPumps/data/raw/scenario_1_simplified/input_data/`:
+     - `inputs.csv` (`1,188` rows, `2005`–`2070`, `18` products `HP010101`–`HP020205`, `Unit = kg`)
+     - `composition.csv` (`20,731` rows, `Stock/ID`, `Layer 1`–`Layer 4`, `Value`, `Year`)
+     - `case.xlsx` (`13` processes, `127` TC rows — all filled, `0` blanks)
+   - Supporting files in the same tree: `data/settings/process_levels.xlsx`, `data/composition/RAWCLIC_HP_consolidated_data_V2_corrected.xlsx`, `data/raw/heat_pump_composition/RAWCLIC_HP_consolidated_data_V2.xlsx`, plus `scenario_1_extensive` and `scenario_2` `case.xlsx`.
+2. **Immediate read-only validation result under consolidated `RAWCLICRecoveryModel` (`src/validate_inputs.py`):**
+   - `0` duplicate errors, `0` composition errors.
+   - **Only 1 blocking `ERROR`:** `2 resource(s) reach F2-3 and no coefficient moves them on: hpHousingMountingsAndInsulations/carbonSteel, hpHousingMountingsAndInsulations/steelAndSteelAlloys` — add those 2 outgoing material TC splits from `F2-3`.
+   - `2 WARNING`s: `Refrigerant` appears in `TCs` (6 input-key / 10 target-key rows) but not in `composition.csv` (inert rows).
+3. Copy `scenario_1_simplified` locally into gitignored `data/heat_pump_scenario_1_simplified/input_data/` (confirming `git status` shows **zero** untracked heat-pump files!), fix the 2 stranded steel TC entries at `F2-3`, run `stages/01_check_inputs.py → 02_run_model.py → 03_run_monte_carlo.py`, and verify mass balance to `< 1e-12`.
+4. Keep unpublished heat-pump TCs strictly in a local/gitignored overlay (or switch repo visibility / separate private DB) — never push unpublished TCs to public `data/database/`.
+5. Upgrade `tools/make_skeleton.py` (or add a clean companion generator) to absorb the product-agnostic conveniences from `RAWCLICHeatPumps`:
    - `inputs_allowed` (allowing `Input_layer == keyed_at` for same-layer refining),
    - `left_by_a_level_change` stale-row detector,
-   - optional simple-tier local CSV/Excel inflow + composition loading cleanly alongside full 200k-draw upstream `.npy` exports via the same `case.xlsx` `source` sheet.
-4. Create the standardized simplified product case under `data/<product_case>/input_data/`, auto-fill via `tools/fill_case_from_db.py`, run `stages/01_check_inputs.py → 02_run_model.py → 03_run_monte_carlo.py`, and verify mass balance to `< 1e-12`.
+   - clean support for simple-tier local CSV/Excel inflow + composition alongside full 200k-draw upstream `.npy` exports via the same `case.xlsx` `source` sheet.
 
 ### Step B — Full Verification & Statistical / Figure Audit (Phase 4, Before Production/Manuscript Results)
 Before trusting results from the full ("much better") 200,000-draw models (e.g., `RAWCLICHeatPumpComposition` / `RAWCLICStockAndFlow`), run a complete **Monte Carlo & statistical audit** and connect `../StatisticalTests` + `../FigureTests`:
