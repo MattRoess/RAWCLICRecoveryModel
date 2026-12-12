@@ -61,7 +61,7 @@ import numpy as np
 import pandas as pd
 
 
-from src.monte_carlo import MemoryBudgetExceeded, solve_draws
+from src.monte_carlo import MemoryBudgetExceeded, solve_draws, summarise_block
 from src.params_schema import ParameterError, current
 from src.case_tables import VariantError
 from src.sampling import SamplingError
@@ -147,29 +147,14 @@ def summarise(run) -> pd.DataFrame:
     Mean, mode, median, spread, MCSE on mean/P2.5/P50/P97.5, split-half W1/IQR
     convergence, and the 23-point percentile grid, per result row.
 
-    Everything a downstream user needs to take a result further without
-    re-running: the central values, how wide it is, how tightly the Monte Carlo
-    sample itself has converged, and the shape itself.
+    When `solve_draws` ran in zero-paging streaming mode, exact per-product
+    summary rows were already computed during the solve (`run.summary_frame`).
+    Otherwise runs `summarise_block` in <= 32 MB row batches (1 sort per row).
     """
-    from src.sensitivity import mcse_diagnostics
-
-    values = run.values
-    summary = run.keys.copy()
-    summary['mean'] = values.mean(axis=1)
-    summary['mode'] = _mode(values)
-    summary['sd'] = values.std(axis=1, ddof=1) if run.draws > 1 else 0.0
-    for percentile, column in zip(PERCENTILES,
-                              ('p2_5', 'p25', 'p50', 'p75', 'p97_5')):
-        summary[column] = np.percentile(values, percentile, axis=1)
-    diag = mcse_diagnostics(values)
-    for col in ('mcse_mean', 'mcse_p2_5', 'mcse_p50', 'mcse_p97_5', 'split_half_w1_iqr'):
-        summary[col] = diag[col]
-    # `p50` above is the median; it is repeated in the grid on purpose, so the
-    # grid is a complete curve on its own rather than one with a hole in it.
-    for percentile in GRID:
-        summary[f'q{percentile:g}'.replace('.', '_')] = \
-            np.percentile(values, percentile, axis=1)
-    return summary
+    precomputed = getattr(run, 'summary_frame', None)
+    if precomputed is not None:
+        return precomputed.copy()
+    return summarise_block(run.keys, run.values)
 
 
 def run_case(folder, params, draws: int) -> int:
@@ -328,7 +313,13 @@ def main(argv=None) -> int:
         return 1
 
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    cli_cases = [arg for arg in raw_args if not arg.startswith('--')]
+    cli_draws: int | None = None
+    cli_cases: list[str] = []
+    for arg in raw_args:
+        if arg.startswith('--draws='):
+            cli_draws = int(arg.split('=', 1)[1])
+        elif not arg.startswith('--'):
+            cli_cases.append(arg)
     if cli_cases:
         params.run.data_folder = '; '.join(cli_cases)
 
@@ -358,7 +349,7 @@ def main(argv=None) -> int:
                   f'({case_position + 1} of {len(cases)}) ##########')
 
         described = source_module.read(folder, params) if source_module.exists(folder) else {}
-        draws = described['draws'] if described else params.data.draws
+        draws = cli_draws if cli_draws is not None else (described['draws'] if described else params.data.draws)
         if not asked_resources and described.get('resources'):
             params.figures.resources = described['resources']
 

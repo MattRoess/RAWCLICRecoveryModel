@@ -95,9 +95,14 @@ THEMES = {
 def plain_label(raw_name: str, scope: str = '', local_db=None) -> str:
     """
     Plain-English display label from `data/database/translations.csv` (plus
-    optional `local_db`), guaranteed free of underscores or raw code casing.
+    optional `local_db`, defaulting to `data/raw/database_local` when present),
+    guaranteed free of underscores or raw code casing.
     """
     from src.recovery_db import translate
+    if local_db is None:
+        candidate = Path(__file__).resolve().parent.parent / 'data' / 'raw' / 'database_local'
+        if candidate.is_dir():
+            local_db = candidate
     text = translate(str(raw_name or ''), scope=scope, local_db=local_db)
     return text.replace('_', ' ').strip() or str(raw_name or '')
 

@@ -308,23 +308,35 @@ def render(tcs: pd.DataFrame, case: str, theme: str = 'light',
     return figure
 
 
-TABLE_COLUMNS = 3
+TABLE_COLUMNS = 2
 
 
 def render_coefficients(tcs: pd.DataFrame, case: str, theme: str = 'light'):
     """
     Every transfer coefficient behind every arrow, as a page of its own.
     """
+    import textwrap
+
     has_range = {'value_min', 'value_max'}.issubset(tcs.columns)
     process_col = 'process' if 'process' in tcs.columns else None
     technology_col = 'technology' if 'technology' in tcs.columns else None
     edges = list(dict.fromkeys(zip(tcs['Input_FlowID'], tcs['Output_FlowID'])))
-    blocks = tc_blocks(tcs, edges, has_range, process_col, technology_col)
+    raw_blocks = tc_blocks(tcs, edges, has_range, process_col, technology_col)
+
+    max_chars = 66
+    blocks = []
+    for head, meta, lines in raw_blocks:
+        w_head = textwrap.wrap(head, max_chars) or [head]
+        w_meta = textwrap.wrap(meta, max_chars) or [meta]
+        w_lines = []
+        for ln in lines:
+            w_lines.extend(textwrap.wrap(f'  {ln}', max_chars, subsequent_indent='    ') or [f'  {ln}'])
+        blocks.append((w_head, w_meta, w_lines))
 
     left, top = 28, 96
     per_col = max(1, -(-len(blocks) // TABLE_COLUMNS))
     line_step = 15.0
-    tallest = max((sum((len(b[2]) + 3) * line_step + 14
+    tallest = max((sum((len(b[0]) + len(b[1]) + len(b[2]) + 1) * line_step + 14
                        for b in blocks[i * per_col:(i + 1) * per_col])
                    for i in range(TABLE_COLUMNS)), default=0)
     width = 1280
@@ -343,12 +355,13 @@ def render_coefficients(tcs: pd.DataFrame, case: str, theme: str = 'light'):
     span = (width - 2 * left) / TABLE_COLUMNS
     for c in range(TABLE_COLUMNS):
         x, y = left + c * span, top
-        for head, meta, lines in blocks[c * per_col:(c + 1) * per_col]:
-            block_text = '\n'.join([head, meta] + [f'  {line}' for line in lines])
+        for w_head, w_meta, w_lines in blocks[c * per_col:(c + 1) * per_col]:
+            all_lines = w_head + w_meta + w_lines
+            block_text = '\n'.join(all_lines)
             axes.text(x, y, block_text, fontsize=9.5, color=colours['tc'],
                       fontweight='normal', ha='left', va='top', linespacing=1.42,
                       parse_math=False, fontfamily=MONO)
-            y += (len(lines) + 2) * line_step + 20
+            y += (len(all_lines) + 1) * line_step + 14
     return figure
 
 
@@ -362,7 +375,7 @@ def draw(target: str | None = None, params: Params | None = None) -> None:
     # drawing of the new one: pressing Run passes no argument, so the case
     # comes from run.data_folder rather than from whatever was worked on last.
     print(f'Case      : {folder}'
-          + ('' if target else '   (from run.data_folder in src/params_schema.py)'))
+          + ('' if target else '   (from params.xlsx / src/params_schema.py)'))
     tcs_path, case = resolve(folder)
     from src import case_tables
     tcs = (case_tables.active(folder, 'TCs') if case_tables.exists(folder, 'TCs')

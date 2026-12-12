@@ -221,16 +221,21 @@ def overview(params, run, case: str = '') -> pd.DataFrame:
     input_mode = described.get('input_mode') or (
         'upstream' if getattr(run, 'upstream', None) is not None else 'local'
     )
+    prod_source = (run.summary_frame if getattr(run, 'summary_frame', None) is not None
+                   else getattr(run, 'keys', None))
     products = sorted({
-        str(p).strip() for p in run.keys.get('Layer 1', pd.Series(dtype=str)).unique()
+        str(p).strip() for p in prod_source.get('Layer 1', pd.Series(dtype=str)).unique()
         if str(p).strip()
-    }) if hasattr(run, 'keys') else list(described.get('products', ()))
+    }) if prod_source is not None else list(described.get('products', ()))
     groups = described.get('groups') or ()
     description = described.get('description') or (
         f"Collected inflows for {', '.join(products)}" if products else 'Case inflow tables'
     )
 
     report = run.report
+    mem_mode = ('in RAM (streaming, product-collapsed)'
+                if getattr(run, 'collapsed_products', False)
+                else 'in RAM (full)')
     rows = [
         ('case', active_case),
         ('input mode', input_mode),
@@ -240,6 +245,7 @@ def overview(params, run, case: str = '') -> pd.DataFrame:
         ('inflow flow', described.get('flow') if input_mode == 'upstream' else 'local inputs.csv'),
         ('groups', ', '.join(groups) if groups else 'all'),
         ('draws', f'{run.draws:,}'),
+        ('memory mode', mem_mode),
         ('seed', params.monte_carlo.seed),
         ('PRNG', 'PCG64DXSM (SeedSequence per-coefficient streams)'),
         ('sum-to-1 rule', params.monte_carlo.sum_to_one),
@@ -343,15 +349,22 @@ def recovered(summary: pd.DataFrame, tcs: pd.DataFrame, case: str,
     frame['resource'] = resource_of(frame)
     frame = frame[frame['resource'] != '']
 
-    # Position in the draw array, for the groups that need it. `summarise`
-    # builds the summary from `run.keys` in order, so row i of the summary is
-    # row i of `run.values`; the merge that adds `deterministic` is a left join
-    # on unique keys and keeps that order.
+    # Always index `run.values` via `run.keys` (never assume positional row-order
+    # alignment with `summary`, which may be sorted or product-expanded relative
+    # to a streaming product-collapsed `run`).
     draws = None
-    if run is not None and getattr(run, 'values', None) is not None:
-        if len(run.values) == len(summary):
-            draws = run.values
-            frame['position'] = [summary.index.get_loc(i) for i in frame.index]
+    run_group_pos: dict[tuple[str, str], np.ndarray] = {}
+    if (run is not None and getattr(run, 'values', None) is not None
+            and len(run.values) and hasattr(run, 'keys')
+            and len(run.keys) == len(run.values)):
+        draws = run.values
+        rk = run.keys.copy()
+        rk['__pos'] = np.arange(len(rk))
+        rk = rk[rk['Stock/Flow ID'].isin(keep)].copy()
+        rk['__res'] = resource_of(rk)
+        rk['__yr'] = rk['Year'].fillna('').astype(str) if 'Year' in rk.columns else ''
+        for (yr_k, res_k), grp_k in rk[rk['__res'] != ''].groupby(['__yr', '__res'], sort=False):
+            run_group_pos[(str(yr_k), str(res_k))] = grp_k['__pos'].to_numpy(dtype=int)
 
     local_db = _case_local_db(case)
     from src.recovery_db import material_priority, translate
@@ -375,8 +388,10 @@ def recovered(summary: pd.DataFrame, tcs: pd.DataFrame, case: str,
         retained = float(group.loc[group['tc_type'] == 'retention', 'mean'].sum())
         point = float(group['deterministic'].sum())
         mcse_m = mcse_lo = mcse_mid = mcse_hi = w1_iqr = np.nan
-        if draws is not None:
-            total = draws[group['position'].to_numpy()].sum(axis=0)
+        yr_str = '' if pd.isna(year) else str(year)
+        pos_arr = run_group_pos.get((yr_str, str(resource))) if draws is not None else None
+        if draws is not None and pos_arr is not None and len(pos_arr):
+            total = draws[pos_arr].sum(axis=0)
             low, mid, high = np.percentile(total, [2.5, 50, 97.5])
             diag = mcse_diagnostics(total)
             mcse_m = float(diag['mcse_mean'])
@@ -588,10 +603,17 @@ def by_flow(summary: pd.DataFrame, run=None) -> pd.DataFrame:
     addition across products or components.
     """
     draws = None
-    pos_map = {}
-    if run is not None and getattr(run, 'values', None) is not None and len(run.values) == len(summary):
+    run_flow_pos: dict[tuple[str, str], np.ndarray] = {}
+    if (run is not None and getattr(run, 'values', None) is not None
+            and len(run.values) and hasattr(run, 'keys')
+            and len(run.keys) == len(run.values)):
         draws = run.values
-        pos_map = {idx: pos for pos, idx in enumerate(summary.index)}
+        rk = run.keys.copy()
+        rk['__pos'] = np.arange(len(rk))
+        rk['__yr'] = rk['Year'].fillna('').astype(str) if 'Year' in rk.columns else ''
+        for (yr_k, fl_k), grp_k in rk.groupby(['__yr', 'Stock/Flow ID'], sort=False):
+            d_k = (grp_k[LAYERS] != '').sum(axis=1)
+            run_flow_pos[(str(yr_k), str(fl_k))] = grp_k.loc[d_k == d_k.min(), '__pos'].to_numpy(dtype=int)
 
     frame = summary.copy()
     if 'Year' not in frame.columns or frame['Year'].isna().all():
@@ -603,8 +625,9 @@ def by_flow(summary: pd.DataFrame, run=None) -> pd.DataFrame:
         shallow = group[depth == depth.min()]
         mean = float(shallow['mean'].sum())
         det = float(shallow['deterministic'].sum()) if 'deterministic' in shallow.columns else np.nan
-        if draws is not None and len(shallow) > 1:
-            positions = np.array([pos_map[idx] for idx in shallow.index], dtype=int)
+        yr_str = '' if pd.isna(year) else str(year)
+        positions = run_flow_pos.get((yr_str, str(flow))) if draws is not None else None
+        if draws is not None and positions is not None and len(positions):
             total = draws[positions].sum(axis=0)
             low, mid, high = np.percentile(total, [2.5, 50, 97.5])
         elif len(shallow) == 1:

@@ -709,23 +709,30 @@ def apply_study(params: Params, name: str) -> Params:
 
 def current() -> Params:
     """
-    The settings above, checked -- with a study applied if one was named via
-    `RECOVERY_STUDY` or `run.study`.
+    The active settings, checked:
+      1. Defaults from `Params()`
+      2. User-edited overrides from `params.xlsx` (`parameters` tab, unless
+         `RECOVERY_IGNORE_PARAMS_XLSX=1` is set)
+      3. Study preset from `RECOVERY_STUDY` env var or `run.study` (looked up
+         in `data/database/studies.csv` + optional `data/raw/database_local/studies.csv`)
 
-    Every stage calls this rather than building Params itself, so a mistaken
-    edit is reported once and clearly at the start of a run, naming the setting
-    and what it should have been.
+    Every stage calls this so non-coders can configure any run purely via
+    `params.xlsx` and `studies.csv`, with plain-English validation before any
+    computation begins.
     """
     params = Params()
+    if os.environ.get('RECOVERY_IGNORE_PARAMS_XLSX', '').strip() not in ('1', 'true', 'yes'):
+        from src.params_io import load_overrides
+        params = load_overrides(params)
     chosen = os.environ.get(STUDY_VARIABLE, '').strip() or params.run.study.strip()
     if chosen:
         params = apply_study(params, chosen)
     issues = params.validate()
     if issues:
         raise ParameterError(
-            'There is a problem with the settings in src/params_schema.py:\n\n'
+            'There is a problem with your settings (in params.xlsx or src/params_schema.py):\n\n'
             + '\n'.join(f'  - {issue}' for issue in issues)
-            + '\n\nOpen that file, correct the value, and run again.')
+            + '\n\nOpen params.xlsx (parameters tab), fix the highlighted value, save, and run again.')
     return params
 
 

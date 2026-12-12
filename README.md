@@ -11,17 +11,17 @@ Database & Metal Wheel architecture: **[documentation/DESIGN_recovery_database.m
 
 ## Sequential Pipeline (`00` → `05`, plus `99`)
 
-There are **no product-specific scripts**. Every study is defined as a row in `data/database/studies.csv` (or gitignored `data/raw/database_local/studies.csv` for unpublished datasets), with display labels in `translations.csv`. Select your active study via `run.study` (or `run.data_folder`) in `src/params_schema.py`, then press Run in order:
+There are **no product-specific scripts** and **no Python edits needed to run a study**. Every study is defined as a row in `data/database/studies.csv` (or gitignored `data/raw/database_local/studies.csv` for unpublished datasets), with plain-English display labels in `translations.csv`. Open **`params.xlsx`** in Excel, edit only the light-blue `value` cells (using the dropdowns for `run.study`, units, and theme), save, and press Run in order:
 
 | Stage | Script | Purpose |
 |---|---|---|
-| **00** | `00_parameters.py` | Validate settings, list studies from `studies.csv`, check upstream draw paths, regenerate `params.xlsx` & `documentation/PARAMETER_REFERENCE.md`. |
-| **01** | `01_database_and_translations.py` | Sync the 7-table common database (`data/database/` + optional gitignored `data/raw/database_local/`) and inspect/fill blank TCs in active `case.xlsx` workbooks (`--fill`, `--metal-wheel-zeros`). |
+| **00** | `00_parameters.py` | Read & validate your settings from `params.xlsx`, list studies from `studies.csv`, check upstream draw paths, refresh `params.xlsx` & `documentation/PARAMETER_REFERENCE.md`. |
+| **01** | `01_database_and_translations.py` | Sync the 7-table colour-coded common database (`data/database/` + optional gitignored `data/raw/database_local/`) and inspect/fill blank TCs in active `case.xlsx` workbooks (`--fill`, `--metal-wheel-zeros`). |
 | **02** | `02_check_inputs.py` | Validate composition closure, TC sum-to-one, layer structure, duplicates, `tc_type`, and UNEP Metal Wheel rules (`WARNING [MW]`). |
 | **03** | `03_run_model.py` | Run deterministic solve and generate flowsheet schema (`structure.png`, `structure_coefficients.png`) and Sankey diagrams. |
-| **04** | `04_run_monte_carlo.py` | Run Monte Carlo (`200,000` draws), compute MCSE, split-half `W1 / IQR`, and 6-metric GSA; write 10-sheet `recovery_results.xlsx` (including `Material fate` and `Sensitivity (GSA)`) and all publication figures. |
+| **04** | `04_run_monte_carlo.py` | Run Monte Carlo (`200,000` draws by default; pass `--draws=10000` for fast checks), compute MCSE, split-half `W1 / IQR`, and 6-metric GSA; write 10-sheet `recovery_results.xlsx` (including `Material fate` and `Sensitivity (GSA)`) and all publication figures. |
 | **05** | `05_combine_cases.py` | *(Optional)* Combine multi-stream studies per draw across canonical metal groups defined in `materials.csv` and `studies.csv`. |
-| **99** | `99_check_all.py` | Run the full verification suite (`--code`: 9 suites, 183 tests; or omit `--code` to also verify the active case end-to-end). |
+| **99** | `99_check_all.py` | Run the full verification suite (`--code`: 9 suites; or omit `--code` to also verify the active case end-to-end). |
 
 ```bash
 ./.venv/bin/python 99_check_all.py --code   # verify code & statistical V&V suites (9/9)

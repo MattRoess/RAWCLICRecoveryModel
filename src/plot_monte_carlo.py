@@ -66,6 +66,22 @@ EVERYTHING = 'every resource'
 DASHES = ['-', (0, (5, 2)), (0, (1, 1.6)), (0, (7, 2, 1.5, 2))]
 
 
+def _plain_log_axis(axis) -> None:
+    """Format logarithmic major ticks as plain numbers (no `10^2` superscripts)."""
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter
+
+    def _fmt(val, _pos):
+        if val <= 0 or not np.isfinite(val):
+            return ''
+        if val >= 1:
+            return f'{val:,.0f}' if abs(val - round(val)) < 1e-6 else f'{val:g}'
+        return f'{val:g}'
+
+    axis.set_major_locator(LogLocator(base=10.0, numticks=10))
+    axis.set_major_formatter(FuncFormatter(_fmt))
+    axis.set_minor_formatter(NullFormatter())
+
+
 def _fitted(figure, text: str, fontsize: float) -> tuple[str, int]:
     """
     `text` broken at spaces so that no line is wider than the figure, and how many
@@ -411,17 +427,18 @@ def figure_over_time(run, deterministic: pd.DataFrame | None, theme: str,
     has_det = False
     for index, (element, s) in enumerate(series.items()):
         colour = PALETTE[index % len(PALETTE)]
+        elem_disp = plain_label(element, 'material')
         panel.fill_between(years, s['low'] * scale, s['high'] * scale,
                            color=colour, alpha=0.18, linewidth=0)
         panel.plot(years, s['median'] * scale, color=colour, linewidth=1.8,
                    marker='o', markersize=4, zorder=4,
-                   label=f"{element}   {readable(s['median'][0], unit)} "
+                   label=f"{elem_disp}   {readable(s['median'][0], unit)} "
                          f"\u2192 {readable(s['median'][-1], unit)}")
         if np.isfinite(s['deterministic']).any():
             has_det = True
             panel.plot(years, s['deterministic'] * scale, color=colour,
                        linewidth=1.8, linestyle='--', alpha=0.9, zorder=3,
-                       label=f"{element} (deterministic)")
+                       label=f"{elem_disp} (deterministic)")
 
     # ⚠️ A LOG MASS AXIS, so that every legend number can be READ OFF. On one
     # shared linear axis running to copper's 55 kt, dysprosium's 928 kg lies on
@@ -437,6 +454,7 @@ def figure_over_time(run, deterministic: pd.DataFrame | None, theme: str,
     logarithmic = bool(positive) and max(positive) / min(positive) >= 100
     if logarithmic:
         panel.set_yscale('log')
+        _plain_log_axis(panel.yaxis)
 
     panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
     panel.set_ylabel(f'Mass per year ({shown}/year)',
@@ -687,9 +705,13 @@ def figure_recovery_rate(run, deterministic: pd.DataFrame | None,
     if not recovered:
         return None
 
-    from src.report import start_flows
+    from src.report import _leaf_rows, start_flows
     starts = start_flows(run.tcs)
     keys, layer = run.keys, resource_key(run.keys)
+    # Pre-compute leaf-row mask once so totalling `every resource` across
+    # nested hierarchy layers NEVER double-counts parent + child rows!
+    leaf_idx = set(_leaf_rows(keys).index)
+    is_leaf = keys.index.isin(leaf_idx)
 
     def collected_in(year, resource: str | None) -> np.ndarray | None:
         """
@@ -703,41 +725,20 @@ def figure_recovery_rate(run, deterministic: pd.DataFrame | None,
         first version of this figure made that mistake and reported it as
         copper being recovered worse.
 
-        The total line divides by the whole RECOVERABLE inflow -- everything
-        collected except `rest`.
-
-        `rest` IS WASTE AND IS NOT IN THE DENOMINATOR. It is the part of a
-        parent nobody itemised, derived by src/rest.py so composition closes to
-        1: fibreglass, resin, plastics, solder on a board. No coefficient sends
-        it to a recovered flow, so it contributes nothing to the numerator and
-        never improves -- and on the boards case it is 45% of the collected
-        mass. Left in, it puts a fixed ceiling of 55% on the total line and
-        makes a real improvement look flat: 46.5 -> 51.9%, where the same
-        improvement against the recoverable inflow is 84.1 -> 94.8%. A rate
-        whose denominator is half unrecoverable by construction is not a
-        recovery rate, it is a composition figure.
+        The total line divides by the whole RECOVERABLE inflow -- all leaf
+        rows entering the recovery system except `rest`.
         """
         from src.rest import REST
         wanted = (keys['Stock/Flow ID'].isin(starts)
                   & (keys['Year'].astype(str) == str(year)))
         if resource is not None:
             wanted &= (keys[layer] == resource) & own(keys)
+        else:
+            # Leaf rows only so parent/child rows are never summed together!
+            wanted &= is_leaf & (keys[layer] != '') & (keys[layer] != REST)
         rows = keys[wanted]
         if rows.empty:
             return None
-        if resource is None:
-            # Nesting: a resource row is part of its parent's, so the inflow is
-            # totalled at its own shallowest depth (MODEL_MECHANICS.md 1) --
-            # except that `rest` has to come off, and it only exists at the
-            # finest layer. So the total is taken there instead, over the
-            # resources that are not waste, which sums to the same whole minus
-            # the waste.
-            deep = rows[(rows[layer] != '') & (rows[layer] != REST)]
-            if not deep.empty:
-                rows = deep
-            else:
-                depth = (rows[[c for c in LAYERS if c in rows.columns]] != '').sum(axis=1)
-                rows = rows[depth == depth.min()]
         return run.values[keys.index.get_indexer(rows.index)].sum(axis=0)
 
     lines: dict[str, dict[str, np.ndarray]] = {}
@@ -746,8 +747,10 @@ def figure_recovery_rate(run, deterministic: pd.DataFrame | None,
         for year in years:
             wanted = keys['Stock/Flow ID'].isin(recovered).to_numpy() & \
                      (keys['Year'].astype(str) == str(year)).to_numpy()
-            if resource != 'every resource':
+            if resource != EVERYTHING:
                 wanted &= (keys[layer] == resource).to_numpy() & own(keys)
+            else:
+                wanted &= is_leaf
             rows = np.flatnonzero(wanted)
             total = (run.values[rows].sum(axis=0) if rows.size
                      else np.zeros(run.draws))
@@ -783,13 +786,15 @@ def figure_recovery_rate(run, deterministic: pd.DataFrame | None,
         # under another -- which reads as a missing resource rather than as two
         # that agree. On the wiring case alalloy and fealloy do exactly this.
         style = '-' if resource == EVERYTHING else DASHES[(index - 1) % len(DASHES)]
+        res_disp = ('All tracked materials' if resource == EVERYTHING
+                    else plain_label(resource, 'material'))
         if banded:
             panel.fill_between(years, s['low'], s['high'], color=colour,
                                alpha=0.10 if resource == EVERYTHING else 0.16,
                                linewidth=0)
         panel.plot(years, s['median'], color=colour, linewidth=width,
                    linestyle=style, marker='o', markersize=4,
-                   label=f"{resource}   {s['median'][0]:.1f} \u2192 "
+                   label=f"{res_disp}   {s['median'][0]:.1f} \u2192 "
                          f"{s['median'][-1]:.1f}%")
 
     panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
@@ -802,9 +807,10 @@ def figure_recovery_rate(run, deterministic: pd.DataFrame | None,
 
     header(figure, 'Recovery rate over time', colours,
            f'{years_listed(run)}. Each resource against its own inflow; '
-           f'combined total covers all tracked resources (non-target remainder excluded). '
-           + ('Medians and 95% intervals.' if banded else
-              f'Medians only ({len(lines)} resources; individual spreads shown in detail panels).'))
+           f'combined total covers all tracked materials (unspecified remainder excluded); '
+           + ('medians and 95% intervals. ' if banded else
+              f'medians only ({len(lines)} lines; individual spreads in detail panels). ')
+           + 'Overlapping lines lie under one another where resources share identical rates.')
 
     # UNDER THE FIGURE, NOT ON IT.
     handles, labels = panel.get_legend_handles_labels()
@@ -2225,6 +2231,7 @@ def figure_spread(run, theme: str, unit: str, most: int = 20,
 
     changed = sum(1 for _, _, was in entries if was is not None)
     panel.set_xscale('log')
+    _plain_log_axis(panel.xaxis)
 
     drawn = [v for _, now, was in entries for band_ in (now, was)
              if band_ is not None for v in band_[:5] if v > 0]
@@ -2323,7 +2330,7 @@ def figure_mode_vs_mean(run, deterministic: pd.DataFrame, theme: str, unit: str)
     entries, drift = [], 0.0
     for (flow, element), (percent, point, mean) in here.items():
         entries.append((f'{plain_label(flow, "flow")} · {plain_label(element, "material")}',
-                        percent, point * scale, mean * scale))
+                        percent, point, mean))
         across = [found[0] for year in years
                   if (found := gap(flow, element, year)) is not None]
         if len(across) > 1:
@@ -2338,18 +2345,20 @@ def figure_mode_vs_mean(run, deterministic: pd.DataFrame, theme: str, unit: str)
     from matplotlib.patches import Patch
 
     figure, panel, colours = chart(920, 155 + 34 * len(entries), theme)
+    reach = max(max(abs(entry[1]) for entry in entries), 0.1)
+    pad = 0.04 * reach
     for position, (name, percent, point, mean) in enumerate(entries):
         colour = PALETTE[3] if percent < 0 else PALETTE[2]
         panel.barh(position, percent, height=0.62, color=colour, alpha=0.88)
-        offset = 0.6 if percent >= 0 else -0.6
-        panel.text(percent + offset, position, f'{point:,.1f} vs {mean:,.1f} {shown}',
+        offset = pad if percent >= 0 else -pad
+        panel.text(percent + offset, position,
+                   f'{readable(point, unit)} vs {readable(mean, unit)}',
                    color=colours['node'], fontsize=9, va='center',
                    ha='left' if percent >= 0 else 'right')
 
     panel.axvline(0, color=colours['node'], linewidth=1.2)
-    reach = max(abs(entry[1]) for entry in entries) or 1.0
-    panel.set_xlim(-reach * 2.1 if any(e[1] < 0 for e in entries) else -reach * 0.1,
-                   reach * 2.1 if any(e[1] >= 0 for e in entries) else reach * 0.1)
+    panel.set_xlim(-reach * 2.6 if any(e[1] < 0 for e in entries) else -reach * 0.15,
+                   reach * 2.6 if any(e[1] >= 0 for e in entries) else reach * 0.15)
     panel.set_yticks(range(len(entries)))
     panel.set_yticklabels([entry[0] for entry in entries], fontsize=9.5,
                           color=colours['node'])
@@ -2389,7 +2398,16 @@ def figure_convergence(run, theme: str, unit: str):
     if not totals:
         return None
 
-    name, raw_values = max(totals.items(), key=lambda item: item[1].mean())
+    # Prefer the largest UNCERTAIN recovered flow so convergence is actually
+    # shown (a deterministic 100% handoff flow has zero variance!).
+    rec_set = set(recovered_flows(run, run.case))
+    uncertain = {
+        k: v for k, v in totals.items()
+        if float(np.std(v)) > 1e-12 * max(abs(float(np.mean(v))), 1e-12)
+    }
+    rec_uncertain = {k: v for k, v in uncertain.items() if k[0] in rec_set}
+    pool = rec_uncertain or uncertain or totals
+    name, raw_values = max(pool.items(), key=lambda item: item[1].mean())
     scale, shown = scale_for(raw_values, unit)
     values = raw_values * scale
     steps = np.unique(np.geomspace(20, run.draws, 60).astype(int))
@@ -2412,6 +2430,7 @@ def figure_convergence(run, theme: str, unit: str):
                zorder=3)
 
     panel.set_xscale('log')
+    _plain_log_axis(panel.xaxis)
     panel.set_xlabel('Model runs used', color=colours['meta'], fontsize=9.5)
     flow_disp = plain_label(name[0], 'flow')
     res_disp = plain_label(name[1], 'material')
@@ -2483,19 +2502,20 @@ def figure_sensitivity(run, theme: str):
         inp_k_raw = str(row.get('Input_layer_key', '') or '').strip()
         if inp_k_raw and inp_k_raw != '*':
             inp_k = plain_label(inp_k_raw, str(row.get('Input_layer', '') or ''))
-            labels.append(f'{src_f} → {dst_f} · {inp_k} → {tgt_k}')
+            mat_part = tgt_k if inp_k == tgt_k else f'{inp_k} → {tgt_k}'
         else:
-            labels.append(f'{src_f} → {dst_f} · {tgt_k}')
+            mat_part = tgt_k
+        labels.append(f'{src_f} → {dst_f}\n{mat_part}')
     gsa = gsa_suite(run.tc_values, values, names=labels)
     if gsa.empty:
         return None
-    top = gsa.head(12).iloc[::-1].reset_index(drop=True)
+    top = gsa.head(10).iloc[::-1].reset_index(drop=True)
 
     colours = THEMES[theme]
-    height_in = max(4.2, (130 + 30 * len(top)) / 72.0)
+    height_in = max(4.8, (140 + 38 * len(top)) / 72.0)
     fig, (ax_prcc, ax_var) = plt.subplots(
-        1, 2, figsize=(9.6, min(height_in, 6.7)), sharey=True,
-        gridspec_kw={'width_ratios': [1.0, 1.1]},
+        1, 2, figsize=(9.8, min(height_in, 6.7)), sharey=True,
+        gridspec_kw={'width_ratios': [1.0, 1.15], 'wspace': 0.16},
     )
     fig.patch.set_facecolor(colours['bg'])
     y_pos = np.arange(len(top))
@@ -2504,7 +2524,7 @@ def figure_sensitivity(run, theme: str):
     prcc_vals = top['prcc'].to_numpy()
     ax_prcc.set_facecolor(colours['bg'])
     ax_prcc.barh(
-        y_pos, prcc_vals, height=0.62,
+        y_pos, prcc_vals, height=0.60,
         color=[PALETTE[2] if v >= 0 else PALETTE[3] for v in prcc_vals],
         alpha=0.88,
     )
@@ -2512,20 +2532,20 @@ def figure_sensitivity(run, theme: str):
     ax_prcc.set_xlim(-1.05, 1.05)
     ax_prcc.set_yticks(y_pos)
     ax_prcc.set_yticklabels(top['parameter'].tolist(), fontsize=9, color=colours['node'])
-    ax_prcc.set_xlabel('Partial rank correlation (PRCC)', color=colours['meta'], fontsize=9.5)
+    ax_prcc.set_xlabel('PRCC (−1 to +1)', color=colours['meta'], fontsize=9.5)
     ax_prcc.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
     ax_prcc.grid(False, axis='y')
 
     # Right panel: Shapley variance share + Gamboa Rank-Sobol + Borgonovo W1
     ax_var.set_facecolor(colours['bg'])
-    ax_var.barh(y_pos, top['shapley_r2'].to_numpy(), height=0.58,
+    ax_var.barh(y_pos, top['shapley_r2'].to_numpy(), height=0.56,
                 color=PALETTE[0], alpha=0.82, label='Shapley variance share')
     ax_var.scatter(top['rank_sobol_s1'].to_numpy(), y_pos,
                    color=PALETTE[1], marker='o', s=36, zorder=4, label='Rank-Sobol first order')
     ax_var.scatter(top['borgonovo_w1'].to_numpy(), y_pos,
                    color=PALETTE[5], marker='D', s=32, zorder=4, label='Borgonovo W1')
     ax_var.set_xlim(0.0, 1.05)
-    ax_var.set_xlabel('Global sensitivity index (0 to 1)', color=colours['meta'], fontsize=9.5)
+    ax_var.set_xlabel('Sensitivity index (0 to 1)', color=colours['meta'], fontsize=9.5)
     ax_var.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
     ax_var.grid(False, axis='y')
 
@@ -2540,15 +2560,16 @@ def figure_sensitivity(run, theme: str):
     handles, leg_labels = ax_var.get_legend_handles_labels()
     fig.legend(
         handles, leg_labels, loc='lower center', ncol=3, frameon=False,
-        fontsize=9.5, bbox_to_anchor=(0.58, 0.01),
+        fontsize=9.5, bbox_to_anchor=(0.58, 0.015),
     )
     header(
         fig,
         f'Global sensitivity of recovered {res_disp} ({yr_text})',
         colours,
         f'Directional partial rank correlation (left) and variance/distribution indices (right; total R² = {r2_tot:.2f}).',
-        bottom_pad=0.09,
+        bottom_pad=0.16,
     )
+    fig.subplots_adjust(bottom=0.17)
     return fig
 
 

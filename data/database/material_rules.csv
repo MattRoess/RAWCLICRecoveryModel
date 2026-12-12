@@ -12,6 +12,10 @@ priority_rank,material_group,is_metal,match_type,pattern,canonical_resource,disp
 1,01_ferrous_steel,True,contains,lamination,steel,Electrical steel lamination,Motor lamination steel
 1,01_ferrous_steel,True,contains,s235,steel,Structural steel,EN structural steel grade
 1,01_ferrous_steel,True,contains,s355,steel,Structural steel,EN structural steel grade
+1,01_ferrous_steel,True,regex,^s[2345]\d{2}[a-z0-9]*$,steel,Structural/galvanised steel,EN 10025/10346 structural and hot-dip galvanised steel grades
+1,01_ferrous_steel,True,regex,^p[234]\d{2}[a-z0-9]*$,steel,Pressure vessel steel,EN 10028 pressure vessel steel grades
+1,01_ferrous_steel,True,regex,^d[cx]0?\d[a-z0-9]*$,steel,Cold-formed steel sheet,EN 10130/10346 flat steel grades
+1,01_ferrous_steel,True,regex,^1\.4\d{3}$,steel,Stainless steel,EN 10088 stainless steel material number
 1,01_ferrous_steel,True,contains,stainless,steel,Stainless steel,Stainless steel grade
 1,01_ferrous_steel,True,word,304,steel,Stainless steel,Austenitic stainless steel grade
 1,01_ferrous_steel,True,word,316,steel,Stainless steel,Austenitic stainless steel grade
@@ -49,6 +53,9 @@ priority_rank,material_group,is_metal,match_type,pattern,canonical_resource,disp
 3,03_aluminium,True,contains,wrought7000,aluminium,Aluminium 7xxx alloy,Wrought Al 7xxx series
 3,03_aluminium,True,contains,en aw,aluminium,Wrought aluminium,EN AW wrought aluminium grade
 3,03_aluminium,True,contains,en_aw,aluminium,Wrought aluminium,EN AW wrought aluminium grade
+3,03_aluminium,True,contains,en ac,aluminium,Cast aluminium,EN AC cast aluminium grade
+3,03_aluminium,True,contains,en_ac,aluminium,Cast aluminium,EN AC cast aluminium grade
+3,03_aluminium,True,contains,en ab,aluminium,Cast aluminium ingot,EN AB cast aluminium ingot grade
 3,03_aluminium,True,contains,castal,aluminium,Cast aluminium,Cast aluminium family
 3,03_aluminium,True,word,a356,aluminium,Cast aluminium,AlSi7Mg casting grade
 3,03_aluminium,True,word,a380,aluminium,Cast aluminium,AlSiCu die-casting grade
@@ -71,6 +78,7 @@ priority_rank,material_group,is_metal,match_type,pattern,canonical_resource,disp
 4,04_magnets_ree,True,contains,magnet,magnet,Permanent magnet,Permanent magnet material/component
 4,04_magnets_ree,True,contains,ferrit,magnet,Ferrite magnet,Ceramic ferrite magnet
 4,04_magnets_ree,True,contains,rare_earth,rare_earth,Rare-earth elements,Rare-earth oxide/metal stream
+4,04_magnets_ree,True,contains,rareearth,rare_earth,Rare-earth elements,Rare-earth oxide/metal stream (camelCase)
 4,04_magnets_ree,True,word,ree,rare_earth,Rare-earth elements,Rare-earth stream
 5,05_battery_metals,True,exact,li,lithium,Lithium (Li),Battery metal
 5,05_battery_metals,True,exact,co,cobalt,Cobalt (Co),Battery metal

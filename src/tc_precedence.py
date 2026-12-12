@@ -232,9 +232,11 @@ def report(decisions: list[Decision], conflicts: list[Conflict],
         print('  The rule: a row naming the parent beats a row that does not.')
 
     if under:
-        print('\nUNDER-SPECIFIED -- covered by a rule that names no parent')
-        for line in under:
+        print(f'\nWILDCARD RULES -- {len(under)} row(s) covered by a general rule naming no parent')
+        for line in under[:8]:
             print(line)
+        if len(under) > 8:
+            print(f'  ... ({len(under) - 8} more wildcard row(s) across years/products omitted for readability)')
         print('  Not a problem in itself, but a product added later inherits '
               'these silently.')
 

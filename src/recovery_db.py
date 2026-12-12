@@ -98,9 +98,48 @@ TC_DB_COLUMNS = [
     'input_layer', 'input_key', 'target_layer', 'target_key',
     'output_role', 'output_stream', 'tc_type', 'period', 'variant',
     'value', 'value_min', 'value_max', 'is_residual',
-    'status', 'source',
+    'status', 'source_origin', 'source', 'estimation_method',
     'origin_case', 'origin_input_flow', 'origin_output_flow',
 ]
+
+# Explicit provenance categories for every TC row (displayed with colour fills
+# and a visual legend in `recovery_database.xlsx`).
+SOURCE_ORIGINS: tuple[str, ...] = (
+    'measured',
+    'peer_reviewed_literature',
+    'internet_source',
+    'pure_estimate',
+    'physical_rule',
+    'placeholder',
+)
+
+# Colourblind-safe soft pastel Excel fills (hex without '#') and descriptions.
+SOURCE_ORIGIN_STYLES: dict[str, tuple[str, str]] = {
+    'measured': (
+        'D9F2E6',
+        'Direct plant, teardown, or laboratory measurement (highest evidence).',
+    ),
+    'peer_reviewed_literature': (
+        'DCEBF7',
+        'Published peer-reviewed paper, UNEP Metal Wheel, or technical report.',
+    ),
+    'internet_source': (
+        'D6F0F2',
+        'Online / web / industry source found on the internet (URL/source noted; verify quality).',
+    ),
+    'pure_estimate': (
+        'FFE8CC',
+        'Pure expert/engineering estimate or proxy — see `estimation_method` for how it was derived.',
+    ),
+    'physical_rule': (
+        'ECEFF1',
+        'Definitional or thermodynamic rule (e.g., `rest` -> loss = 1.0, residual = 1 - sum, Ring-4 zero).',
+    ),
+    'placeholder': (
+        'FADBD8',
+        'Unverified temporary placeholder — NEVER auto-filled by default; must be replaced.',
+    ),
+}
 
 METAL_WHEEL_COLUMNS = [
     'carrier_system', 'carrier_resource', 'element', 'wheel_ring',
@@ -391,8 +430,8 @@ def classify_status(source: str, value: float | None,
     if str(target_key).strip().lower() == 'rest' and value in (0.0, 1.0):
         return 'rule_fixed'
     if value in (0.0, 1.0) and value_min == value and value_max == value and (
-        not src or 'structural' in low or 'zero' in low or 'not taken' in low
-        or 'decision' in low or 'by construction' in low
+        not src or 'structural' in low or 'definitional' in low or 'zero' in low
+        or 'not taken' in low or 'decision' in low or 'by construction' in low
     ):
         return 'rule_fixed'
     if not src:
@@ -402,6 +441,93 @@ def classify_status(source: str, value: float | None,
     if any(word in low for word in ('measured', 'teardown', 'assay', 'plant data')):
         return 'measured'
     return 'literature'
+
+
+def classify_provenance(
+    source: str,
+    status: str,
+    value: float | None,
+    value_min: float | None,
+    value_max: float | None,
+    *,
+    is_residual: str = '',
+    target_key: str = '',
+    explicit_origin: str = '',
+    explicit_method: str = '',
+) -> tuple[str, str]:
+    """
+    Determine `(source_origin, estimation_method)` transparently so every TC
+    row states whether it comes from a measurement, peer-reviewed literature,
+    an internet/web source, a physical/structural rule, a pure estimate (with
+    explicit derivation), or an unverified placeholder.
+    """
+    src = _cell_text(source)
+    low = src.lower()
+
+    # 1. Determine `source_origin`
+    origin = _cell_text(explicit_origin).lower()
+    if origin not in SOURCE_ORIGINS:
+        if status == 'placeholder' or status == 'blank':
+            origin = 'placeholder'
+        elif status == 'rule_fixed' or is_truthy_flag(is_residual):
+            origin = 'physical_rule'
+        elif status == 'measured':
+            origin = 'measured'
+        elif status == 'estimated':
+            origin = 'pure_estimate'
+        elif any(tok in low for tok in (
+            'http://', 'https://', 'www.', '.org', '.gov', '.eu', '.com',
+            'website', 'online', 'internet', 'web ', 'wikipedia', 'factsheet',
+            'datasheet', 'industry association',
+        )):
+            origin = 'internet_source'
+        elif any(tok in low for tok in (
+            'assumed', 'estimate', 'guess', 'borrow', 'proxy', 'expert',
+            'simplified', 'judgment', 'judgement', 'personal comm', 'approx',
+        )):
+            origin = 'pure_estimate'
+        else:
+            origin = 'peer_reviewed_literature'
+
+    # 2. Determine `estimation_method` (preserve explicit explanation if supplied)
+    method = _cell_text(explicit_method)
+    if method:
+        return origin, method
+
+    bounds_txt = ''
+    if value is not None and value_min is not None and value_max is not None:
+        if abs(value_max - value_min) > 1e-12:
+            half_lo = value - value_min
+            half_hi = value_max - value
+            if abs(half_lo - half_hi) < 1e-6:
+                bounds_txt = f'Triangular [{value_min:g}, {value:g}, {value_max:g}] (symmetric ±{half_hi:g}).'
+            else:
+                bounds_txt = f'Triangular [{value_min:g}, {value:g}, {value_max:g}] (asymmetric -{half_lo:g}/+{half_hi:g}).'
+        else:
+            bounds_txt = f'Fixed value {value:g}.'
+
+    if origin == 'measured':
+        method = f'Direct primary measurement (not estimated). {bounds_txt}'.strip()
+    elif origin == 'peer_reviewed_literature':
+        method = f'Direct value from cited peer-reviewed/technical literature (not a pure estimate). {bounds_txt}'.strip()
+    elif origin == 'internet_source':
+        method = f'Extracted from internet/online source in `source` (verify authority before publication). {bounds_txt}'.strip()
+    elif origin == 'physical_rule':
+        if is_truthy_flag(is_residual):
+            method = 'Derived exactly on every Monte Carlo draw as 1 minus the sum of all other outputs in the group.'
+        elif _cell_text(target_key).lower() == 'rest':
+            method = 'Boundary rule: unspecified material (`rest`) is routed 100% to loss (conservative lower bound).'
+        elif 'metal wheel' in low or 'ring 4' in low:
+            method = 'Thermodynamic boundary rule from UNEP (2013) Metal Wheel Ring 4 (irreversible slag/gas loss).'
+        else:
+            method = f'Structural/definitional routing rule ({bounds_txt or "fixed 0 or 1"}).'
+    elif origin == 'pure_estimate':
+        basis = f' Source note: {src}.' if src else ' No derivation note supplied yet — document how this estimate was chosen.'
+        method = f'Pure estimate / engineering proxy. {bounds_txt}{basis}'.strip()
+    else:
+        method = 'UNVERIFIED PLACEHOLDER — temporary stand-in; never auto-filled by default. Replace with measured, literature, internet, or documented estimate.'
+
+    return origin, method
 
 
 def canonical_process_id(process: str, technology: str = '') -> str:
@@ -979,16 +1105,18 @@ def _index_rawclic_materials(
     return rows
 
 
-def _existing_manual_overrides(db_dir: Path | None) -> tuple[dict, dict, dict]:
+def _existing_manual_overrides(db_dir: Path | None) -> tuple[dict, dict, dict, dict]:
     """
-    Read existing manual edits in `materials.csv`, `processes.csv`, and
-    `translations.csv` so rebuilding the DB never discards user edits.
+    Read existing manual edits in `materials.csv`, `processes.csv`,
+    `translations.csv`, and `transfer_coefficients.csv` so rebuilding the DB
+    never discards user edits.
     """
     mat_over: dict[tuple[str, str], dict] = {}
     proc_over: dict[str, dict] = {}
     trans_over: dict[tuple[str, str], dict] = {}
+    tc_over: dict[tuple[str, ...], dict[str, str]] = {}
     if db_dir is None or not db_dir.exists():
-        return mat_over, proc_over, trans_over
+        return mat_over, proc_over, trans_over, tc_over
 
     if (db_dir / 'materials.csv').exists():
         m_df = _read_table_csv_or_xlsx(db_dir, 'materials.csv', 'materials', MATERIAL_COLUMNS)
@@ -1020,7 +1148,22 @@ def _existing_manual_overrides(db_dir: Path | None) -> tuple[dict, dict, dict]:
             if tkey[0] and tkey[1]:
                 trans_over[tkey] = row.to_dict()
 
-    return mat_over, proc_over, trans_over
+    if (db_dir / 'transfer_coefficients.csv').exists():
+        tc_df = _read_table_csv_or_xlsx(db_dir, 'transfer_coefficients.csv', 'transfer_coefficients', TC_DB_COLUMNS)
+        for _, row in tc_df.iterrows():
+            k = (
+                _cell_text(row['process_id']), _cell_text(row['input_layer']),
+                _cell_text(row['input_key']), _cell_text(row['target_layer']),
+                _cell_text(row['target_key']), _cell_text(row['output_role']),
+                _cell_text(row['output_stream']), _cell_text(row['period']),
+                _cell_text(row['variant']),
+            )
+            orig = _cell_text(row.get('source_origin', ''))
+            meth = _cell_text(row.get('estimation_method', ''))
+            if orig or meth:
+                tc_over[k] = {'source_origin': orig, 'estimation_method': meth}
+
+    return mat_over, proc_over, trans_over, tc_over
 
 
 def harvest_cases(
@@ -1046,7 +1189,7 @@ def harvest_cases(
     rules = read_material_rules(db_dir=db_dir, local_db=local_db)
     wheel = read_metal_wheel(db_dir=db_dir, local_db=local_db)
     preserve_path = Path(preserve_existing_dir) if preserve_existing_dir else None
-    mat_over, proc_over, trans_over = _existing_manual_overrides(preserve_path)
+    mat_over, proc_over, trans_over, tc_over = _existing_manual_overrides(preserve_path)
 
     mat_records: dict[tuple[str, str], dict] = {}
     proc_records: dict[str, dict] = {}
@@ -1266,6 +1409,24 @@ def harvest_cases(
                     metal_wheel=wheel, rules=rules,
                 )
 
+                tc_key_9 = (
+                    pid, in_layer, in_key, tgt_layer, tgt_key,
+                    role, stream_name, period, variant_txt,
+                )
+                prev_tc = tc_over.get(tc_key_9, {})
+                prev_origin = prev_tc.get('source_origin', '')
+                prev_method = prev_tc.get('estimation_method', '')
+                # Do not carry over a stale `pure_estimate` when the current
+                # source rule classifies strictly as `rule_fixed` (e.g. DEFINITIONAL).
+                if status == 'rule_fixed' and prev_origin == 'pure_estimate':
+                    prev_origin, prev_method = '', ''
+                source_origin, estimation_method = classify_provenance(
+                    source_txt, status, val, vmin, vmax,
+                    is_residual=res_flag, target_key=tgt_key,
+                    explicit_origin=_cell_text(row.get('source_origin', '')) or prev_origin,
+                    explicit_method=_cell_text(row.get('estimation_method', '')) or prev_method,
+                )
+
                 tc_rows.append({
                     'tc_id': '',
                     'process_id': pid,
@@ -1285,7 +1446,9 @@ def harvest_cases(
                     'value_max': '' if vmax is None else vmax,
                     'is_residual': res_flag,
                     'status': status,
+                    'source_origin': source_origin,
                     'source': source_txt,
+                    'estimation_method': estimation_method,
                     'origin_case': case_name,
                     'origin_input_flow': in_f,
                     'origin_output_flow': out_f,
@@ -1352,7 +1515,8 @@ def harvest_cases(
         dedup_cols = [
             'process_id', 'input_layer', 'input_key', 'target_layer', 'target_key',
             'output_role', 'output_stream', 'tc_type', 'period', 'variant',
-            'value', 'value_min', 'value_max', 'is_residual', 'status', 'source',
+            'value', 'value_min', 'value_max', 'is_residual',
+            'status', 'source_origin', 'source', 'estimation_method',
         ]
         grouped_rows = []
         for _, grp in tcs_raw.groupby(dedup_cols, dropna=False, sort=False):
@@ -1425,32 +1589,65 @@ def _write_excel_database(
         '  routing      Transfer to an intermediate treatment stage or handoff to another model.',
         '  loss         Transfer to slag, dross, shredder residue, off-gas, or unrecovered waste.',
         '',
-        'Status labels in transfer_coefficients:',
-        '  measured     Direct plant/teardown measurement.',
-        '  literature   Published peer-reviewed or technical report coefficient.',
-        '  estimated    Explicitly assumed/estimated value with uncertainty range.',
-        '  rule_fixed   Deterministic structural rule (e.g., unspecified `rest` -> loss = 1.0).',
-        '  placeholder  Temporary placeholder — NEVER auto-filled into new cases by default.',
+        'Source provenance & colour key in `transfer_coefficients` (`source_origin` + `estimation_method`):',
+        '  measured                  Direct plant, teardown, or lab measurement (soft green).',
+        '  peer_reviewed_literature  Published paper, UNEP Metal Wheel, or technical report (soft blue).',
+        '  internet_source           Online / web / industry source found on the internet with URL (soft teal).',
+        '  pure_estimate             Pure expert/engineering estimate — check `estimation_method` (soft amber).',
+        '  physical_rule             Definitional or thermodynamic rule, e.g. `rest` -> loss = 1 (soft grey).',
+        '  placeholder               Unverified temporary stand-in — NEVER auto-filled (soft red).',
         '',
         'Private / unpublished datasets:',
         '  Keep unpublished TCs and translations in a gitignored local overlay folder',
         '  (e.g. data/raw/database_local/) and reference it via `local_db` in the case `source` sheet.',
         '',
         'Workflow:',
-        '  1. Rebuild/sync public DB:     ./.venv/bin/python tools/build_recovery_db.py',
-        '  2. Build private local DB:     ./.venv/bin/python tools/build_recovery_db.py --local-out=data/raw/database_local <case>',
-        '  3. Fill any product case:      ./.venv/bin/python tools/fill_case_from_db.py <case_folder>',
+        '  1. Validate settings (`params.xlsx`):  ./.venv/bin/python 00_parameters.py',
+        '  2. Sync DB, translations & check TCs:  ./.venv/bin/python 01_database_and_translations.py',
+        '  3. Auto-fill blank TCs in active case: ./.venv/bin/python 01_database_and_translations.py --fill --metal-wheel-zeros',
     ]
-    title_font = Font(name='Calibri', size=12, bold=True)
-    body_font = Font(name='Calibri', size=10)
+    from openpyxl.styles import Border, Side
+    thin_border = Border(
+        left=Side(style='thin', color='D0D7DE'),
+        right=Side(style='thin', color='D0D7DE'),
+        top=Side(style='thin', color='D0D7DE'),
+        bottom=Side(style='thin', color='D0D7DE'),
+    )
+    title_font = Font(name='Calibri', size=12, bold=True, color='111111')
+    body_font = Font(name='Calibri', size=10, color='111111')
+    bold_font = Font(name='Calibri', size=10, bold=True, color='111111')
     for idx, line in enumerate(readme_lines, start=1):
         cell = readme.cell(row=idx, column=1, value=line)
         cell.font = title_font if idx == 1 else body_font
-    readme.column_dimensions['A'].width = 108
 
-    header_fill = PatternFill('solid', fgColor='1F4E79')
+    # Add colour swatch legend table directly on `read_me`
+    legend_row = len(readme_lines) + 2
+    readme.cell(row=legend_row, column=1, value='Visual Colour Legend (`transfer_coefficients` sheet)').font = title_font
+    legend_row += 1
+    header_fill = PatternFill('solid', fgColor='005EA2')
     header_font = Font(name='Calibri', size=10, bold=True, color='FFFFFF')
-    placeholder_fill = PatternFill('solid', fgColor='FFF2CC')
+    for c_i, hdr in enumerate(('source_origin (row colour)', 'Meaning & verification guidance'), start=1):
+        hc = readme.cell(row=legend_row, column=c_i, value=hdr)
+        hc.fill = header_fill
+        hc.font = header_font
+        hc.border = thin_border
+    legend_row += 1
+    origin_fills = {k: PatternFill('solid', fgColor=hex_c) for k, (hex_c, _) in SOURCE_ORIGIN_STYLES.items()}
+    for origin_key in SOURCE_ORIGINS:
+        hex_c, desc = SOURCE_ORIGIN_STYLES[origin_key]
+        c1 = readme.cell(row=legend_row, column=1, value=origin_key)
+        c2 = readme.cell(row=legend_row, column=2, value=desc)
+        c1.fill = origin_fills[origin_key]
+        c2.fill = origin_fills[origin_key]
+        c1.font = bold_font
+        c2.font = body_font
+        c1.border = thin_border
+        c2.border = thin_border
+        legend_row += 1
+    readme.column_dimensions['A'].width = 40
+    readme.column_dimensions['B'].width = 86
+
+    placeholder_fill = origin_fills['placeholder']
     nonmetal_fill = PatternFill('solid', fgColor='F2F2F2')
 
     sheets: list[tuple[str, pd.DataFrame]] = [
@@ -1475,26 +1672,43 @@ def _write_excel_database(
             cell.fill = header_fill
             cell.font = header_font
             cell.alignment = Alignment(horizontal='left', vertical='center')
+            cell.border = thin_border
+        ws.row_dimensions[1].height = 22
 
+        origin_col = list(df.columns).index('source_origin') + 1 if 'source_origin' in df.columns else None
         status_col = list(df.columns).index('status') + 1 if 'status' in df.columns else None
         is_metal_col = list(df.columns).index('is_metal') + 1 if 'is_metal' in df.columns else None
+        wrap_cols = {
+            idx for idx, cname in enumerate(df.columns, start=1)
+            if cname in ('source', 'estimation_method', 'notes', 'description')
+        }
 
         for row_idx, record in enumerate(df.itertuples(index=False, name=None), start=2):
             row_fill = None
-            if status_col and record[status_col - 1] == 'placeholder':
+            if origin_col and record[origin_col - 1] in origin_fills:
+                row_fill = origin_fills[record[origin_col - 1]]
+            elif status_col and record[status_col - 1] == 'placeholder':
                 row_fill = placeholder_fill
             elif is_metal_col and not is_truthy_flag(record[is_metal_col - 1]):
                 row_fill = nonmetal_fill
             for col_idx, val in enumerate(record, start=1):
                 cell = ws.cell(row=row_idx, column=col_idx, value=val)
-                cell.font = body_font
+                cell.font = bold_font if col_idx == origin_col else body_font
+                cell.border = thin_border
+                if col_idx in wrap_cols:
+                    cell.alignment = Alignment(horizontal='left', vertical='top', wrap_text=True)
                 if row_fill is not None:
                     cell.fill = row_fill
+
+        if len(df) > 0 and len(df.columns) > 0:
+            last_col = openpyxl.utils.get_column_letter(len(df.columns))
+            ws.auto_filter.ref = f'A1:{last_col}{len(df) + 1}'
 
         for col_idx, col_name in enumerate(df.columns, start=1):
             col_letter = openpyxl.utils.get_column_letter(col_idx)
             sample_len = max([len(str(col_name))] + [len(str(v)) for v in df[col_name].head(80)])
-            ws.column_dimensions[col_letter].width = min(max(sample_len + 3, 10), 48)
+            max_w = 56 if col_name in ('source', 'estimation_method', 'notes') else 40
+            ws.column_dimensions[col_letter].width = min(max(sample_len + 3, 11), max_w)
 
     handle = tempfile.NamedTemporaryFile(
         dir=str(xlsx_path.parent), prefix='.recovery_db-', suffix='.xlsx', delete=False)

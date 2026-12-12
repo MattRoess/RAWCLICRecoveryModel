@@ -3,19 +3,16 @@
 ================
 
 **Copyright notice:** Copyright © 2026 Empa, Matthias Roesslein
+**Licence:** CC BY 4.0, Creative Commons Attribution 4.0 International; the full text is in `LICENSE`
 
-Regenerates `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` from the
-values in `src/params_schema.py`.
+STAGE 00 -- validate your settings in `params.xlsx` and refresh dropdowns and
+`documentation/PARAMETER_REFERENCE.md`.
 
     ./.venv/bin/python 00_parameters.py
 
-**To change a parameter, edit `src/params_schema.py`**, then run this to
-refresh the register. The spreadsheet and the Markdown reference are outputs:
-editing either of them changes nothing, because nothing reads them.
-
-This file is intentionally thin. Every parameter, its value and its
-documentation live in `src/params_schema.py`; the writing lives in
-`src/params_io.py`.
+**No coding needed:** open `params.xlsx`, edit only the light-blue `value`
+cells on the `parameters` tab (start with the `run.study` dropdown, `run.years`,
+and `data.draws`), save, and run `00` -> `01` -> `02` -> `03` -> `04` (-> `05`).
 """
 
 from __future__ import annotations
@@ -33,20 +30,25 @@ from src.bootstrap import ensure_venv
 ensure_venv()
 
 
-import os
-import sys
-
-
 from src.params_io import PARAMS_FILE, reference, save
-from src.params_schema import ParameterError, STUDIES, current, data_status, flatten
+from src.params_schema import (
+    ParameterError,
+    STUDY_VARIABLE,
+    STUDIES,
+    _load_studies,
+    current,
+    data_status,
+    flatten,
+)
 
 REFERENCE_FILE = os.path.join('documentation', 'PARAMETER_REFERENCE.md')
 
 
 def main(argv=None) -> int:
     """
-    Validate the settings, print them, list available table-driven studies,
-    and regenerate `params.xlsx` and `documentation/PARAMETER_REFERENCE.md`.
+    Validate active settings (from `params.xlsx` + `src/params_schema.py`),
+    print them clearly, list available table-driven studies, and refresh
+    `params.xlsx` dropdowns and `documentation/PARAMETER_REFERENCE.md`.
     """
     try:
         params = current()
@@ -55,25 +57,32 @@ def main(argv=None) -> int:
         return 1
 
     rows = flatten(params)
+    available = _load_studies() or STUDIES
 
-    print('src/params_schema.py is valid. Values in force:')
+    print('Settings are valid. Active values:')
     for _, _, key, value in rows:
         print(f'  {key:<28} {value}')
 
     print('\nAvailable studies (from data/database/studies.csv + optional local overlay):')
-    for name in sorted(STUDIES):
+    for name in sorted(available):
         marker = '  <-- active' if name == params.run.study else ''
-        print(f'  {name:<24} {STUDIES[name].get("run.data_folder", "")}{marker}')
+        print(f'  {name:<24} {available[name].get("run.data_folder", "")}{marker}')
 
-    print(f'\nUpstream draws\n  {data_status(params)}\n')
+    print(f'\nData status\n  {data_status(params)}\n')
 
-    save(params, PARAMS_FILE)
-    print(f'{PARAMS_FILE}: regenerated ({len(rows)} parameters)')
+    env_study = os.environ.get(STUDY_VARIABLE, '').strip()
+    if env_study:
+        print(f'(Skipped overwriting {PARAMS_FILE} because {STUDY_VARIABLE}={env_study!r} '
+              f'was passed as a one-off environment override.)')
+    else:
+        save(params, PARAMS_FILE)
+        print(f'{PARAMS_FILE}: validated & refreshed ({len(rows)} parameters, dropdowns updated)')
 
-    os.makedirs(os.path.dirname(REFERENCE_FILE), exist_ok=True)
-    with open(REFERENCE_FILE, 'w') as handle:
-        handle.write(reference(params))
-    print(f'{REFERENCE_FILE}: regenerated')
+        os.makedirs(os.path.dirname(REFERENCE_FILE), exist_ok=True)
+        with open(REFERENCE_FILE, 'w') as handle:
+            handle.write(reference(params))
+        print(f'{REFERENCE_FILE}: regenerated')
+
     print('\nRun order: 00_parameters -> 01_database_and_translations -> '
           '02_check_inputs -> 03_run_model -> 04_run_monte_carlo -> '
           '05_combine_cases (optional) -> 99_check_all')

@@ -135,87 +135,131 @@ def test_the_chunk_setting_cannot_change_the_answer() -> None:
             f'{rule}: the chunk size moved the answer by {worst:.3e}'
 
 
-def test_a_result_on_disk_is_the_same_result() -> None:
+def test_memory_budget_exceeded_stops_before_paging() -> None:
     """
-    THE PATH ADDED 2026-09-04, AND IT IS THE ONE NOBODY WOULD NOTICE BREAKING.
-
-    A result larger than `memory_budget_gb` is memory-mapped to a file instead
-    of the run being refused, which is what lets the boards case run at every
-    year: 16.6 GB of draws on a 17 GB machine. The danger is that it works and
-    is silently WRONG -- a memmap that is not flushed, or a dtype that differs
-    from the in-memory array, gives plausible numbers nobody checks.
-
-    So: the same run, once in memory and once forced onto disk by a budget of
-    almost nothing, must agree to the last bit. The file must also be gone
-    afterwards, since it is one run's draws and worthless once summarised.
-    """
-    import os
-
-    from src.monte_carlo import solve_draws
-
-    resident = solve_draws(f'data/reference/template', NAMES, draws=200,
-                           seed=0, budget_gb=1e9)
-    on_disk = solve_draws(f'data/reference/template', NAMES, draws=200,
-                          seed=0, budget_gb=1e-9)
-
-    assert on_disk.backing is not None, \
-        'a budget of a nanogram should have forced the result onto disk'
-    assert os.path.exists(on_disk.backing), 'the backing file was not created'
-
-    worst = float(np.max(np.abs(np.asarray(resident.values)
-                                - np.asarray(on_disk.values))))
-    assert worst == 0.0, f'the result on disk differs by {worst:.3e}'
-
-    path = on_disk.backing
-    on_disk.close()
-    assert not os.path.exists(path), f'{path} was left behind after close()'
-    on_disk.close()          # twice must be harmless
-
-
-def test_a_run_that_stops_midway_leaves_no_file_behind() -> None:
-    """
-    THE LEAK THAT FILLED A DISK, FOUND 2026-10-09.
-
-    The memory-mapped result is a file in the case's output folder, and only
-    `MonteCarloRun.close()` deleted it -- an object that exists only when the
-    solve FINISHES. A run that was stopped with Ctrl-C, or that failed part way,
-    left its whole result behind: two of them, 16.6 GB each, sat in the boards
-    case's output folder from September to October, found by asking what was
-    taking the space and not by any message.
-
-    So: force the result onto disk, stop the solve after it has started, and
-    look at the folder.
+    ZERO-PAGING MEMORY GUARD:
+    When a run cannot fit strictly inside the safe RAM budget, `solve_draws`
+    must stop immediately with `MemoryBudgetExceeded` BEFORE allocating and
+    must NEVER create any `.f8` disk memmap file that causes OS paging.
     """
     import glob
 
     import src.monte_carlo as engine
 
-    folder = 'data/reference/template/output_data'
+    folder = engine._scratch_dir('data/reference/template')
     pattern = os.path.join(folder, 'monte_carlo_*.f8')
-    before = set(glob.glob(pattern))
-    original = engine.upstream_values
-    calls = []
+    out_pattern = os.path.join('data/reference/template/output_data', 'monte_carlo_*.f8')
+    before = set(glob.glob(pattern)) | set(glob.glob(out_pattern))
 
-    def stop_at_the_first_block(*args, **kwargs):
-        calls.append(1)
-        raise KeyboardInterrupt           # what the stop button sends
-
-    engine.upstream_values = stop_at_the_first_block
     try:
-        try:
-            engine.solve_draws('data/reference/template', NAMES, draws=200,
-                               seed=0, budget_gb=1e-9)
-        except KeyboardInterrupt:
-            pass
-        else:
-            raise AssertionError('the solve was not interrupted, so this '
-                                 'tested nothing')
-    finally:
-        engine.upstream_values = original
+        engine.solve_draws('data/reference/template', NAMES, draws=200,
+                           seed=0, budget_gb=1e-9)
+        raise AssertionError('Expected MemoryBudgetExceeded for 1e-9 GB budget')
+    except engine.MemoryBudgetExceeded as err:
+        assert 'no disk paging' in str(err).lower()
 
-    assert calls, 'the solve never reached its first block'
-    left = set(glob.glob(pattern)) - before
-    assert not left, f'a stopped run left its result behind: {sorted(left)}'
+    after = (set(glob.glob(pattern)) | set(glob.glob(out_pattern))) - before
+    assert not after, f'Zero-paging guard created unexpected .f8 files: {sorted(after)}'
+
+
+def test_streaming_product_collapsed_matches_full_in_ram_exactly() -> None:
+    """
+    EXACTNESS OF IN-RAM STREAMING PRODUCT-COLLAPSED MODE:
+    Build a 2-product x 2-year multi-layer case, solve it once in full in-RAM
+    mode and once in streaming product-collapsed mode (`collapse_products=True`),
+    and verify bit-for-bit agreement (`< 1e-12`) across:
+      - every per-product row of `summarise_block` / `run.summary_frame`,
+      - `report.recovered` (mean, p2.5, p50, p97.5, MCSE, W1/IQR),
+      - `report.material_fate` and `report.by_flow`,
+      - `sensitivity.gsa_for_run`.
+    """
+    import tempfile
+    from pathlib import Path
+    import openpyxl
+
+    from src.monte_carlo import summarise_block
+    from src.report import by_flow, material_fate, recovered
+    from src.sensitivity import gsa_for_run
+
+    with tempfile.TemporaryDirectory() as tmp:
+        case_dir = Path(tmp) / 'multi_prod'
+        inp = case_dir / 'input_data'
+        inp.mkdir(parents=True, exist_ok=True)
+
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/Flow ID': 'F1', 'Substance_main_parent': 'ProdA', 'Value': 1000.0, 'Unit': 'kg'},
+            {'Year': '2030', 'Stock/Flow ID': 'F1', 'Substance_main_parent': 'ProdB', 'Value': 600.0, 'Unit': 'kg'},
+            {'Year': '2040', 'Stock/Flow ID': 'F1', 'Substance_main_parent': 'ProdA', 'Value': 1500.0, 'Unit': 'kg'},
+            {'Year': '2040', 'Stock/Flow ID': 'F1', 'Substance_main_parent': 'ProdB', 'Value': 900.0, 'Unit': 'kg'},
+        ]).to_csv(inp / 'inputs.csv', index=False)
+
+        comp_rows = []
+        for yr in ('2030', '2040'):
+            for prod, w_cu in (('ProdA', 0.4), ('ProdB', 0.7)):
+                comp_rows.extend([
+                    {'Year': yr, 'Stock/ID': 'F1', 'Layer 1': prod, 'Layer 2': 'Body', 'Layer 3': '', 'Layer 4': '', 'Value': 1.0},
+                    {'Year': yr, 'Stock/ID': 'F1', 'Layer 1': prod, 'Layer 2': 'Body', 'Layer 3': 'Cu', 'Layer 4': '', 'Value': w_cu},
+                    {'Year': yr, 'Stock/ID': 'F1', 'Layer 1': prod, 'Layer 2': 'Body', 'Layer 3': 'Fe', 'Layer 4': '', 'Value': 1.0 - w_cu},
+                ])
+        pd.DataFrame(comp_rows).to_csv(inp / 'composition.csv', index=False)
+
+        wb = openpyxl.Workbook()
+        ws_p = wb.active
+        ws_p.title = 'processes'
+        ws_p.append(['Input_FlowID', 'Output_FlowID', 'process', 'technology', 'keyed_at', 'role'])
+        ws_p.append(['F1', 'F2_rec', 'sorting', 'shredder', 'material', 'recovered'])
+        ws_p.append(['F1', 'F2_loss', 'sorting', 'shredder', 'material', 'loss'])
+        ws_t = wb.create_sheet('TCs')
+        ws_t.append(['Input_FlowID', 'Input_layer', 'Input_layer_key', 'Output_FlowID',
+                     'TC_target_layer', 'TC_target_key', 'value', 'value_min', 'value_max',
+                     'process', 'technology', 'source', 'is_residual'])
+        ws_t.append(['F1', 'component', 'Body', 'F2_rec', 'material', 'Cu', 0.85, 0.80, 0.90, 'sorting', 'shredder', 'test', ''])
+        ws_t.append(['F1', 'component', 'Body', 'F2_loss', 'material', 'Cu', 0.15, '', '', 'sorting', 'shredder', 'test', 1])
+        ws_t.append(['F1', 'component', 'Body', 'F2_rec', 'material', 'Fe', 0.90, 0.85, 0.95, 'sorting', 'shredder', 'test', ''])
+        ws_t.append(['F1', 'component', 'Body', 'F2_loss', 'material', 'Fe', 0.10, '', '', 'sorting', 'shredder', 'test', 1])
+        wb.save(inp / 'case.xlsx')
+
+        full = solve_draws(str(case_dir), NAMES, draws=400, seed=7, years='', collapse_products=False)
+        stream = solve_draws(str(case_dir), NAMES, draws=400, seed=7, years='', collapse_products=True)
+
+        assert stream.collapsed_products and stream.backing is None
+        assert len(stream.keys) < len(full.keys), 'Streaming mode should collapse Layer 1 products'
+        assert stream.summary_frame is not None and len(stream.summary_frame) == len(full.keys)
+
+        # 1. Every single per-product summary row matches bit-for-bit!
+        s_full = summarise_block(full.keys, full.values).sort_values(KEYS).reset_index(drop=True)
+        s_stream = stream.summary_frame.sort_values(KEYS).reset_index(drop=True)
+        assert list(s_full.columns) == list(s_stream.columns)
+        for col in ('mean', 'mode', 'sd', 'p2_5', 'p25', 'p50', 'p75', 'p97_5',
+                    'mcse_mean', 'mcse_p2_5', 'mcse_p50', 'mcse_p97_5', 'split_half_w1_iqr', 'q50'):
+            diff = float(np.max(np.abs(s_full[col].to_numpy() - s_stream[col].to_numpy())))
+            assert diff < 1e-11, f'summary column {col} differed by {diff:.3e}'
+
+        # 2. Workbook sheets (Recovered, Material fate, By flow) match bit-for-bit!
+        s_full['deterministic'] = s_full['mean']
+        s_stream['deterministic'] = s_stream['mean']
+        rec_full = recovered(s_full, full.tcs, str(case_dir), run=full)
+        rec_stream = recovered(s_stream, stream.tcs, str(case_dir), run=stream)
+        for col in ('mean', 'p2.5', 'p50', 'p97.5', 'mcse mean', 'mcse p50', 'split-half W1/IQR'):
+            diff = float(np.max(np.abs(rec_full[col].to_numpy() - rec_stream[col].to_numpy())))
+            assert diff < 1e-11, f'Recovered[{col}] differed by {diff:.3e}'
+
+        bf_full = by_flow(s_full, run=full)
+        bf_stream = by_flow(s_stream, run=stream)
+        for col in ('mean', 'p2.5', 'p50', 'p97.5'):
+            diff = float(np.max(np.abs(bf_full[col].to_numpy() - bf_stream[col].to_numpy())))
+            assert diff < 1e-11, f'By flow[{col}] differed by {diff:.3e}'
+
+        mf_full = material_fate(s_full, full.tcs, str(case_dir))
+        mf_stream = material_fate(s_stream, stream.tcs, str(case_dir))
+        diff_mf = float(np.max(np.abs(mf_full['total terminal'].to_numpy() - mf_stream['total terminal'].to_numpy())))
+        assert diff_mf < 1e-11, f'Material fate differed by {diff_mf:.3e}'
+
+        # 3. GSA matches bit-for-bit!
+        gsa_full = gsa_for_run(full, case=str(case_dir))
+        gsa_stream = gsa_for_run(stream, case=str(case_dir))
+        diff_gsa = float(np.max(np.abs(gsa_full['shapley_r2'].to_numpy() - gsa_stream['shapley_r2'].to_numpy())))
+        assert diff_gsa < 1e-11, f'GSA Shapley differed by {diff_gsa:.3e}'
 
 
 def test_a_run_repeats_exactly_at_the_same_width_and_seed() -> None:

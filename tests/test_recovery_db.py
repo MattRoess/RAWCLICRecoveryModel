@@ -50,6 +50,8 @@ from src.recovery_db import (
     MATERIAL_RULE_COLUMNS,
     METAL_WHEEL_COLUMNS,
     PROCESS_COLUMNS,
+    SOURCE_ORIGINS,
+    SOURCE_ORIGIN_STYLES,
     STANDARD_TC_COLUMNS,
     STUDY_COLUMNS,
     TC_DB_COLUMNS,
@@ -58,6 +60,7 @@ from src.recovery_db import (
     canonical_resource_groups,
     check_metal_wheel_tcs,
     classify_material,
+    classify_provenance,
     classify_status,
     fill_case_from_db,
     harvest_cases,
@@ -725,6 +728,196 @@ def test_generic_root_pipeline_and_study_selector() -> None:
     p = apply_study(Params(), 'tractionmotors')
     assert p.run.study == 'tractionmotors'
     assert p.run.data_folder == 'data/tractionmotor'
+
+
+def test_params_xlsx_non_coder_control_panel_roundtrip() -> None:
+    """
+    Non-coder Excel control panel (`src/params_io.py`):
+      - Generates `Quick_Start`, `parameters`, and hidden `_lists` sheets with
+        dropdown validations and light-blue editable cells.
+      - Edits saved directly in `params.xlsx` override `Params` cleanly via
+        `load_overrides()`.
+      - Invalid entries raise a plain-English `ParameterError`.
+    """
+    from src import params_io
+    from src.params_schema import ParameterError, Params
+
+    with tempfile.TemporaryDirectory() as tmp:
+        xlsx = Path(tmp) / 'params.xlsx'
+        params_io.save(Params(), xlsx)
+        assert xlsx.is_file()
+
+        wb = openpyxl.load_workbook(xlsx)
+        assert params_io.QUICK_START_SHEET in wb.sheetnames
+        assert params_io.SHEET in wb.sheetnames
+        assert params_io.LISTS_SHEET in wb.sheetnames
+        assert wb[params_io.LISTS_SHEET].sheet_state == 'hidden'
+
+        ws = wb[params_io.SHEET]
+        assert len(ws.data_validations.dataValidation) >= 10
+        key_to_row = {str(ws.cell(r, 3).value): r for r in range(2, ws.max_row + 1)}
+        assert 'run.study' in key_to_row and 'data.draws' in key_to_row
+        assert str(ws.cell(key_to_row['run.study'], 4).fill.fgColor.rgb).endswith('E8F2FA')
+
+        # Simulate a non-coder editing cells in Excel and saving
+        ws.cell(key_to_row['run.study'], 4, 'tractionmotors')
+        ws.cell(key_to_row['data.draws'], 4, '5000')
+        ws.cell(key_to_row['figures.theme'], 4, 'dark')
+        ws.cell(key_to_row['run.draw_structure'], 4, 'False')
+        wb.save(xlsx)
+        wb.close()
+
+        loaded = params_io.load_overrides(Params(), xlsx)
+        assert loaded.run.study == 'tractionmotors'
+        assert loaded.data.draws == 5000
+        assert loaded.figures.theme == 'dark'
+        assert loaded.run.draw_structure is False
+
+        # Bad value must fail with a plain-English ParameterError
+        wb = openpyxl.load_workbook(xlsx)
+        ws = wb[params_io.SHEET]
+        ws.cell(key_to_row['data.draws'], 4, 'ten_thousand')
+        wb.save(xlsx)
+        wb.close()
+
+        try:
+            params_io.load_overrides(Params(), xlsx)
+            raise AssertionError('Expected ParameterError for non-numeric data.draws')
+        except ParameterError as err:
+            assert 'data.draws' in str(err) and 'params.xlsx' in str(err)
+
+
+def test_tc_provenance_colour_coding_and_estimation_method() -> None:
+    """
+    Colour-coded TC provenance & estimation documentation (`src/recovery_db.py`):
+      - Classifies all 6 `SOURCE_ORIGINS` (`measured`, `peer_reviewed_literature`,
+        `internet_source`, `pure_estimate`, `physical_rule`, `placeholder`) and
+        populates `estimation_method` explaining how estimates were derived.
+      - Applies distinct pastel row fills + Visual Colour Legend in
+        `recovery_database.xlsx`.
+      - Committed `data/database/transfer_coefficients.csv` satisfies full
+        provenance invariants (no `DEFINITIONAL:` rows left as `pure_estimate`).
+    """
+    orig, _ = classify_provenance('Measured at Empa teardown lab (2025)', 'measured', 0.88, 0.84, 0.92)
+    assert orig == 'measured'
+    orig, _ = classify_provenance('Reuter et al. (2019), doi:10.1016/j.resconrec', 'literature', 0.92, 0.88, 0.96)
+    assert orig == 'peer_reviewed_literature'
+    orig, _ = classify_provenance('https://www.worldsteel.org/recycling-rates', 'literature', 0.90, 0.85, 0.95)
+    assert orig == 'internet_source'
+    orig, meth = classify_provenance('assumed: triangular +-5% engineering estimate', 'estimated', 0.85, 0.80, 0.90)
+    assert orig == 'pure_estimate' and meth.strip()
+    orig, meth = classify_provenance('DEFINITIONAL: 100% routed to loss', 'rule_fixed', 1.0, 1.0, 1.0)
+    assert orig == 'physical_rule' and meth.strip()
+    orig, _ = classify_provenance('PLACEHOLDER: borrow from REC', 'placeholder', 0.50, 0.40, 0.60)
+    assert orig == 'placeholder'
+
+    # Check EN metal rules classify heat-pump and structural alloys metals-first
+    for code in ('S235JR', 'S250GD', 'P235GH'):
+        assert classify_material(code, 'material') == (1, '01_ferrous_steel', True), code
+    assert classify_material('EN AC-46000', 'material') == (3, '03_aluminium', True)
+    assert classify_material('rareEarthMetalsAndAlloys', 'material') == (4, '04_magnets_ree', True)
+
+    # Check committed public database provenance invariants
+    _, _, pub_tcs = read_database(DEFAULT_DB_DIR)
+    assert 'source_origin' in pub_tcs.columns and 'estimation_method' in pub_tcs.columns
+    assert set(pub_tcs['source_origin'].unique()) <= set(SOURCE_ORIGINS)
+    est_rows = pub_tcs[pub_tcs['source_origin'] == 'pure_estimate']
+    assert (est_rows['estimation_method'].astype(str).str.strip() != '').all()
+    assert not est_rows['source'].astype(str).str.contains('DEFINITIONAL:', case=False).any()
+
+    # Check Excel workbook colour coding & colour legend
+    with tempfile.TemporaryDirectory() as tmp:
+        db_dir = Path(tmp) / 'db'
+        mats = pd.DataFrame([
+            {'material_key': 'Fe', 'layer': 'element', 'priority_rank': 1, 'material_group': '01_ferrous_steel', 'is_metal': True, 'canonical_resource': 'steel', 'display_name': 'Iron (Fe)', 'aliases': '', 'rawclic_materials_source': '', 'seen_in_cases': 't', 'notes': ''},
+        ], columns=MATERIAL_COLUMNS)
+        procs = pd.DataFrame([
+            {'process_id': 'steelmaking__eaf', 'process': 'steelmaking', 'technology': 'EAF', 'display_name': 'Steelmaking', 'carrier_system': 'Fe_steel', 'default_keyed_at': 'element', 'default_input_layer': 'element', 'output_roles': 'recovered; loss', 'seen_in_cases': 't', 'notes': ''},
+        ], columns=PROCESS_COLUMNS)
+        rows = []
+        for idx, origin in enumerate(SOURCE_ORIGINS):
+            rows.append({
+                'tc_id': f'TC_{idx}', 'process_id': 'steelmaking__eaf', 'process': 'steelmaking',
+                'technology': 'EAF', 'input_layer': 'element', 'input_key': 'Fe',
+                'target_layer': 'element', 'target_key': 'Fe', 'output_role': 'recovered',
+                'output_stream': f'stream_{idx}', 'tc_type': 'recovery', 'period': 'current',
+                'variant': '', 'value': 0.9, 'value_min': 0.85, 'value_max': 0.95,
+                'is_residual': '', 'status': 'estimated', 'source_origin': origin,
+                'source': f'test {origin}', 'estimation_method': f'method {origin}',
+                'origin_case': 't', 'origin_input_flow': 'F1', 'origin_output_flow': f'F2_{idx}',
+            })
+        write_database(db_dir, mats, procs, pd.DataFrame(rows, columns=TC_DB_COLUMNS))
+
+        wb = openpyxl.load_workbook(db_dir / 'recovery_database.xlsx')
+        ws_tc = wb['transfer_coefficients']
+        hdr = [ws_tc.cell(1, c).value for c in range(1, ws_tc.max_column + 1)]
+        orig_col = hdr.index('source_origin') + 1
+        for r in range(2, ws_tc.max_row + 1):
+            origin = str(ws_tc.cell(r, orig_col).value)
+            expected_hex = SOURCE_ORIGIN_STYLES[origin][0]
+            actual_rgb = str(ws_tc.cell(r, orig_col).fill.fgColor.rgb)
+            assert actual_rgb.endswith(expected_hex), f'Row {r} ({origin}): got {actual_rgb}, expected *{expected_hex}'
+        readme_text = ' '.join(
+            str(wb['read_me'].cell(r, c).value or '')
+            for r in range(1, wb['read_me'].max_row + 1)
+            for c in range(1, 5)
+        )
+        for origin in SOURCE_ORIGINS:
+            assert origin in readme_text, f'Colour legend missing {origin}'
+        wb.close()
+
+
+def test_recovery_rate_and_convergence_exact_leaf_accounting() -> None:
+    """
+    Verify two critical multi-layer plotting invariants:
+      - `figure_recovery_rate` computes `All tracked materials` from exact leaf
+        rows ONLY (never summing nested Layer 1 + Layer 2 + Layer 3 depths).
+      - `figure_convergence` selects an uncertain recovered flow rather than a
+        larger zero-variance deterministic handoff flow.
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from src.plot_monte_carlo import figure_convergence, figure_recovery_rate
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / 'leaf_rate_case'
+        _make_simplified_hp_case(folder, blank_refining=False)
+        # Add a second year (2040) so trajectory plots draw, plus make handoff
+        # flow large (50% deterministic) while metals are uncertain!
+        inp = folder / 'input_data'
+        df_in = pd.read_csv(inp / 'inputs.csv')
+        df_in2 = df_in.copy()
+        df_in2['Year'] = '2040'
+        df_in2['Value'] = 2000.0
+        pd.concat([df_in, df_in2], ignore_index=True).to_csv(inp / 'inputs.csv', index=False)
+
+        df_comp = pd.read_csv(inp / 'composition.csv', keep_default_na=False)
+        df_comp2 = df_comp.copy()
+        df_comp2['Year'] = '2040'
+        pd.concat([df_comp, df_comp2], ignore_index=True).to_csv(inp / 'composition.csv', index=False)
+
+        run = solve_draws(str(folder), LAYERS, draws=200, seed=0, scenario='', years='', quiet=True)
+        try:
+            fig_rate = figure_recovery_rate(run, None, 'light', 'kg')
+            assert fig_rate is not None
+            # Expected exact leaf recovery in this synthetic case:
+            #   533.14 kg steel + 226.10 kg copper = 759.24 kg out of 1000 kg total
+            #   (940 kg non-rest leaf mass, since hpHousing has 60 kg `rest`!)
+            #   Wait: 759.24 / 940 = 80.8% (NOT 759.24 / 2940 = 25.8% from triple counting!)
+            ax_rate = fig_rate.axes[0]
+            all_line = [ln for ln in ax_rate.get_lines() if 'All tracked materials' in ln.get_label()][0]
+            rate_val = float(all_line.get_ydata()[0])
+            assert 75.0 <= rate_val <= 85.0, f'Expected ~80.8% leaf recovery rate, got {rate_val:.2f}%'
+            plt.close(fig_rate)
+
+            fig_conv = figure_convergence(run, 'light', 'kg')
+            assert fig_conv is not None
+            y_label = fig_conv.axes[0].get_ylabel()
+            assert 'refrig' not in y_label.lower(), f'Convergence picked deterministic handoff flow: {y_label}'
+            plt.close(fig_conv)
+        finally:
+            run.close()
 
 
 def main() -> int:

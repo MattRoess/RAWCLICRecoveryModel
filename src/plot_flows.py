@@ -348,9 +348,11 @@ def render(nodes, links, column, title, subtitle, theme: str,
         else:
             node_text = f'{node_name}\n{nodes[node]:,.1f}'
 
-        # Optical capital-height vertical centering for Luciole (0.107 * fs offset
-        # corrects matplotlib's descender-padded va='center' to within ±0.1 pt).
-        cap_offset = 0.107 * text_fs
+        # Optical capital-height vertical centering for Luciole: matplotlib's
+        # descender-padded va='center' shifts lines with descenders (`gjpqy`)
+        # more than lines without descenders (capitals/digits only).
+        has_desc = any(ch in node_name for ch in 'gjpqy')
+        cap_offset = (0.107 if has_desc else 0.050) * text_fs
         text_y = y + size / 2.0 + cap_offset
         while any(abs(text_x - px) < 120 and abs(text_y - py) < 30 for px, py in placed_nodes):
             text_y += 30

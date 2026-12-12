@@ -31,10 +31,10 @@ The unified engine supports **two data tiers** without code changes:
 | `materials.csv` | Canonical materials, alloys, and elements — **metals and alloys strictly first**, assemblies next, non-metals and `rest` strictly last. Seeded read-only from `../RAWCLICMaterials/` + harvested public cases; carries `canonical_resource`, `display_name`, and `aliases` (manual edits preserved). |
 | `processes.csv` | Canonical `(process_id, process, technology, display_name, carrier_system)` catalogue with allowed `keyed_at`, `default_input_layer` (including same-layer refining such as `material -> material`), output roles (`intermediate`, `recovered`, `loss`, `handoff`), and Metal Wheel `carrier_system` links. |
 | `metal_wheel.csv` | **UNEP (2013) / Reuter et al. (2019) / Nakajima et al. (2010, 2011) Metal Wheel** metallurgical thermodynamics reference (`carrier_system`, `carrier_name`, `element_symbol`, `element_name`, `ring`, `ring_label`, `primary_fate`, `tc_type_default`, `typical_recovery_mode`, `typical_recovery_min`, `typical_recovery_max`, `tramp_risk`, `source`, `notes`). Maps elements across 10 carrier-metal systems into Rings 1–4 (`carrier`, `recovered_co_product`, `alloy_retention`, `slag_gas_loss`). |
-| `transfer_coefficients.csv` | Canonical TCs across `current` (`TCs`) and `improved` (`TCs_improved`) periods, column order **`value, value_min, value_max`** in `[0, 1]`, explicit **`tc_type`** (`recovery`, `retention`, `routing`, `loss`), `is_residual`, compound `variant` tags (`tc_set=own\|REC`), provenance (`source`), and explicit `status`. |
+| `transfer_coefficients.csv` | Canonical TCs across `current` (`TCs`) and `improved` (`TCs_improved`) periods, column order **`value, value_min, value_max`** in `[0, 1]`, explicit **`tc_type`** (`recovery`, `retention`, `routing`, `loss`), `is_residual`, compound `variant` tags (`tc_set=own\|REC`), provenance (`source`), `status`, colour-coded **`source_origin`** (`measured`, `peer_reviewed_literature`, `internet_source`, `pure_estimate`, `physical_rule`, `placeholder`), and explicit **`estimation_method`**. |
 | `translations.csv` | Auto-generated & user-editable plain-English display names (`scope`, `raw_name`, `display_name`, `canonical_key`, `origin=auto\|manual`). Manual edits are preserved across rebuilds. |
-| `studies.csv` | Study presets (`study_id`, `data_folder`, `scenario`, `years`, `variants`, `resources`, `combine_title`, `description`, `harvest_public`) loaded dynamically by `src/params_schema.py` and `05_combine_cases.py`. |
-| `recovery_database.xlsx` | Formatted Excel view synchronized with all 7 CSV tables (`read_me` + 7 sheets; placeholders in amber, non-metals in grey). |
+| `studies.csv` | Study presets (`study_id`, `data_folder`, `scenario`, `years`, `variants`, `resources`, `combine_title`, `description`, `harvest_public`) loaded dynamically by `src/params_schema.py`, `params.xlsx`, and `05_combine_cases.py`. |
+| `recovery_database.xlsx` | Formatted Excel view synchronized with all 7 CSV tables (`read_me` with Visual Colour Legend + 7 sheets; `transfer_coefficients` colour-coded row-by-row by `source_origin`, non-metals in grey). |
 
 ### Confidentiality: Layered Public + Private Local Overlay
 Because `RAWCLICRecoveryModel` is a **public** GitHub repository:
@@ -57,14 +57,15 @@ Every transfer coefficient carries an optional **`tc_type`** tag (validated by `
    - `Material fate` sheet partitions every resource's terminal leaf mass into `separately recovered`, `retained in alloy`, `lost`, and `handed on`, closing to `< 1e-12` relative error.
    - `Sensitivity (GSA)` sheet reports the 6-metric given-data GSA suite (PRCC, SRRC, Gamboa Rank-Sobol `S1`, Chatterjee `ξ_n` + BH-FDR `q`, Borgonovo `W1`, Da Veiga `R²-HSIC`, and Shapley variance share summing to `R²`).
 
-## 4. Evidence Status & Safety Guards
+## 4. Evidence Provenance (`source_origin`), Estimation Basis & Safety Guards
 
-Every row in `transfer_coefficients.csv` carries an explicit `status`:
-- `measured` — direct plant/teardown measurement.
-- `literature` — published peer-reviewed or technical report coefficient.
-- `estimated` — explicitly assumed/estimated value with realistic uncertainty bounds.
-- `rule_fixed` — structural rule (e.g., `rest -> loss = 1.0`) or Metal Wheel Ring-4 thermodynamic zero.
-- `placeholder` — temporary stand-in (**never auto-filled** unless `--include-placeholders` is explicitly passed).
+Every row in `transfer_coefficients.csv` carries an explicit **`status`**, a colour-coded **`source_origin`**, and an **`estimation_method`** explaining how each estimate was derived (all rendered with colourblind-safe pastel fills + a Visual Colour Legend on `read_me` in `recovery_database.xlsx`):
+- `measured` (`#D9F2E6`, soft green) — direct plant/teardown/laboratory measurement.
+- `peer_reviewed_literature` (`#DCEBF7`, soft blue) — published peer-reviewed paper, UNEP Metal Wheel, or technical report.
+- `internet_source` (`#D6F0F2`, soft teal) — web/online/industry source found on the internet (URL/source recorded).
+- `pure_estimate` (`#FFE8CC`, soft orange) — pure engineering/expert estimate or proxy; `estimation_method` explains how it was derived.
+- `physical_rule` (`#ECEFF1`, soft grey) — structural/definitional rule (`rest -> loss = 1.0`, `is_residual = 1`, Metal Wheel Ring-4 thermodynamic zero).
+- `placeholder` (`#FADBD8`, soft rose/red) — temporary stand-in (**never auto-filled** unless `--include-placeholders` is explicitly passed).
 
 ## 5. Standardized Case Layout & Workflow Commands
 
@@ -97,10 +98,10 @@ Every product's `case.xlsx` uses one uniform column order:
 ## 6. Current Public Harvest Snapshot (`2026-12-12`)
 
 Seeded from the 8 public cases listed in `data/database/studies.csv` plus read-only `../RAWCLICMaterials/`:
-- `material_rules.csv`: **155 rules** (metals/alloys strictly first; non-metals and `rest` last)
+- `material_rules.csv`: **163 rules** (metals/alloys strictly first, including European EN structural/galvanised/pressure steel & cast/wrought aluminium grades; non-metals and `rest` last)
 - `materials.csv`: **3,344 rows** (3,340 metals/alloys/assemblies; 4 non-metals/rest)
 - `processes.csv`: **31 canonical processes** (10 linked to Metal Wheel `carrier_system`)
 - `metal_wheel.csv`: **191 rows** across **10 carrier-metal systems** (UNEP 2013 / Reuter et al. 2019 / Nakajima et al. 2010–2011)
-- `transfer_coefficients.csv`: **1,060 rows** (`422` literature, `272` estimated, `84` rule_fixed, `282` placeholder; `tc_type`: `loss=524, routing=296, recovery=240`)
+- `transfer_coefficients.csv`: **1,060 rows** (`peer_reviewed_literature=422`, `placeholder=282`, `pure_estimate=260`, `physical_rule=96`; `tc_type`: `loss=524, routing=296, recovery=240`)
 - `translations.csv`: **183 auto-generated display labels** (editable; manual edits preserved)
 - `studies.csv`: **4 study definitions** (`electronics`, `tractionmotors`, `batteries`, `combined`)

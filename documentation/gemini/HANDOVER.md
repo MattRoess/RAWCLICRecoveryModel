@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-12 12:30 CET  
+**Last updated:** 2026-12-12 16:00 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -71,8 +71,31 @@
   - `99_check_all.py`
 - Created comprehensive **`documentation/USER_GUIDE.md`** (covering basics, Simple & Full-Upstream time-series Stock-and-Flow input requirements, 7-table DB + Metal Wheel, step-by-step `00` → `05` workflow, output interpretation, and extension roadmap) and updated `README.md` & `documentation/DESIGN_recovery_database.md`.
 
+### Non-Coder Excel Control Panel (`params.xlsx`), Colour-Coded Provenance & Performance (`2026-12-12`)
+- **Non-coder `params.xlsx` control panel (`src/params_io.py`, `src/params_schema.py`, `00_parameters.py`):**
+  - `params.xlsx` now has 3 sheets: `Quick_Start` (3-step plain-English guide + colour legend + live study table), `parameters` (light-blue `#E8F2FA` editable `value` cells + format hints + Excel DataValidation dropdowns for `run.study`, `run.working_unit`, `figures.theme`, `monte_carlo.sum_to_one`, etc.), and hidden `_lists`.
+  - `current()` automatically reads user edits saved in `params.xlsx` via `load_overrides()` (coercing `bool`, `int`, `float`, `tuple`, `dict` with plain-English `ParameterError` messages); `RECOVERY_PUBLIC_ONLY=1` ensures public commits never leak local overlay study names into tracked `params.xlsx`.
+  - Collapsed wildcard rule spam in `src/tc_precedence.py` into 8 sample lines + summary count; `src/figure_style.py` auto-discovers `data/raw/database_local/` translations for private cases.
+- **Colour-coded TC provenance & estimation basis (`src/recovery_db.py`, `data/database/`):**
+  - Added `source_origin` (6 categories: `measured` `#D9F2E6`, `peer_reviewed_literature` `#DCEBF7`, `internet_source` `#D6F0F2`, `pure_estimate` `#FFE8CC`, `physical_rule` `#ECEFF1`, `placeholder` `#FADBD8`) and `estimation_method` (explaining how estimates were derived), rendered with colourblind-safe pastel fills + AutoFilter + Visual Colour Legend on `read_me` in `recovery_database.xlsx`.
+  - Added European EN metal nomenclature rules (`^s[2345]\d{2}`, `^p[234]\d{2}`, `^d[cx]0?\d`, `^1\.4\d{3}`, `en ac`, `en ab`, `rareearth`) in `data/database/material_rules.csv` (`163` rules total) so EN structural/galvanised/pressure steels, cast aluminium alloys, and camelCase rare earths always sort strictly metals-first.
+  - Public `transfer_coefficients.csv` (`1,060` rows): `peer_reviewed_literature=422`, `placeholder=282`, `pure_estimate=260`, `physical_rule=96`.
+- **Zero-paging in-RAM streaming Monte Carlo (`src/monte_carlo.py`, `04_run_monte_carlo.py`, `src/report.py`):**
+  - Removed silent multi-GB disk `np.memmap` paging completely; auto-detects physical RAM (`physical_ram_gb()`) and enforces a hard `0.65 * RAM` zero-paging ceiling (`MemoryBudgetExceeded` raised before allocating if a run cannot fit strictly in RAM).
+  - Added single-sort row-batched `summarise_block()` (`<= 32 MB` peak RAM, replacing 28 full-array passes in `04_run_monte_carlo.py`).
+  - Added automatic **in-RAM streaming product-collapsed mode**: multi-product cases whose full `(total_rows, draws)` array would exceed RAM automatically evaluate one year and small product batch (`<= 0.6 GB`) at a time strictly in RAM, stream exact per-product summary rows into `run.summary_frame`, and collapse `Layer 1` into a compact in-RAM `run.values` (e.g., `18×` smaller on 18-product models — fitting `200,000` draws cleanly in RAM with zero paging!).
+  - Updated `src/report.py` (`recovered`, `by_flow`, `overview`) to index `run.values` directly via `run.keys` (immune to row reordering or product-collapsed `run`), and pruned guaranteed-zero TC branches inside `Structure._process_structure()`.
+  - Added `--draws=N` CLI flag to `04_run_monte_carlo.py`. **Agent draw cap (Matthias's directive):** agent verification runs stay `<= 10,000` draws; `200,000`-draw production runs are run by Matthias.
+- **Comprehensive PDF + Markdown User Guide (`documentation/USER_GUIDE.md` + `documentation/USER_GUIDE.pdf`):**
+  - Generated 10-page Luciole A4 publication PDF (`XeLaTeX`, USWDS Grade 60 styling, TikZ pipeline diagram, exact colour-coded TC provenance table matching `recovery_database.xlsx`, 0 errors / 0 warnings / 0 overfull hboxes) alongside `documentation/USER_GUIDE.md`.
+- **Figure & plotting bug fixes (`src/plot_monte_carlo.py`, `src/plot_structure.py`, `src/plot_flows.py`):**
+  - Fixed multi-depth double/triple-counting bug on `recovery_rate.png`'s `'All tracked materials'` denominator & numerator using exact `_leaf_rows()`.
+  - Fixed `convergence.png` to select the largest uncertain recovered flow instead of a deterministic zero-variance handoff flow.
+  - Fixed `mode_vs_mean.png` proportional label offsets + `readable()` unit formatting (eliminating negative-bar y-axis collisions and `0.0 vs 0.0` rounding).
+  - Fixed `sensitivity.png` 2-line deduplicated labels + `subplots_adjust(bottom=0.17)`, `structure_coefficients.png` 2-column wrapped layout, `over_time.png`/`recovery_rate.png` plain-English legend labels + plain-number log ticks, and `plot_flows.py` descender-aware optical centering.
+
 ### Full Code Test Verification
-- `99_check_all.py --code`: **9 of 9 test suites passed (183/183 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (9/9), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
+- `99_check_all.py --code`: **9 of 9 test suites passed (186/186 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (12/12, incl. `params.xlsx` round-trip, 6-origin colour-coded provenance, EN metal rules, and leaf-row recovery-rate & convergence checks), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
 
 ---
 

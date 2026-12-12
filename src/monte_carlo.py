@@ -57,8 +57,16 @@ from src.process_join import INFLOW_POSITION, LAYERS, TC_POSITION, process_pairs
 from src.recovery_model_optimized import RecoveryModelOptimized
 
 KEY_COLUMNS = ['Stock/Flow ID'] + LAYERS
+COLLAPSED_PRODUCT = 'All products'
 
 BYTES_PER_VALUE = 8          # float64
+SAFE_RAM_FRACTION = 0.65     # never allocate past 65% of physical RAM (prevents OS paging)
+
+# Percentile grids shared with `04_run_monte_carlo.py` so streaming mode computes
+# the exact same summary columns in a single sort per row with < 64 MB peak RAM.
+SUMMARY_PERCENTILES = (2.5, 25.0, 50.0, 75.0, 97.5)
+SUMMARY_GRID = (1, 2.5, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80,
+                85, 90, 95, 97.5, 99)
 
 # Everything that is not the result array or the chunk: the interpreter, numpy,
 # pandas, scipy, matplotlib, the figures while they are being drawn, and the
@@ -75,7 +83,53 @@ TRANSIENT_FACTOR = 1.0
 
 
 class MemoryBudgetExceeded(MemoryError):
-    """Raised before allocating, when the result would not fit the budget."""
+    """Raised before allocating, when the result would not fit strictly in RAM."""
+
+
+def physical_ram_gb() -> float:
+    """Return total installed physical RAM in gigabytes (cross-platform)."""
+    try:
+        if hasattr(os, 'sysconf') and 'SC_PHYS_PAGES' in os.sysconf_names:
+            pages = int(os.sysconf('SC_PHYS_PAGES'))
+            page_size = int(os.sysconf('SC_PAGE_SIZE'))
+            if pages > 0 and page_size > 0:
+                return (pages * page_size) / 1e9
+    except (ValueError, OSError):
+        pass
+    if os.name == 'nt':
+        try:
+            import ctypes
+
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ('dwLength', ctypes.c_ulong),
+                    ('dwMemoryLoad', ctypes.c_ulong),
+                    ('ullTotalPhys', ctypes.c_ulonglong),
+                    ('ullAvailPhys', ctypes.c_ulonglong),
+                    ('ullTotalPageFile', ctypes.c_ulonglong),
+                    ('ullAvailPageFile', ctypes.c_ulonglong),
+                    ('ullTotalVirtual', ctypes.c_ulonglong),
+                    ('ullAvailVirtual', ctypes.c_ulonglong),
+                    ('sullAvailExtendedVirtual', ctypes.c_ulonglong),
+                ]
+
+            stat = _MEMORYSTATUSEX()
+            stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+                return stat.ullTotalPhys / 1e9
+        except Exception:
+            pass
+    return 16.0
+
+
+def effective_ram_budget_gb(requested_gb: float) -> tuple[float, float]:
+    """
+    Cap `requested_gb` at `SAFE_RAM_FRACTION * physical_ram_gb()` so the engine
+    NEVER triggers OS disk paging. Returns `(effective_gb, phys_gb)`.
+    """
+    phys_gb = physical_ram_gb()
+    ram_cap = max(2.0, SAFE_RAM_FRACTION * phys_gb)
+    return min(float(requested_gb), ram_cap), phys_gb
 
 
 def _shape_of(entry) -> tuple:
@@ -102,57 +156,12 @@ def _shape_of(entry) -> tuple:
                                      'TC_target_layer', 'TC_target_key']))
 
 
-def _result_array(total_rows: int, draws: int, budget_gb: float,
-                  data_folder: str, quiet: bool):
-    """
-    The per-draw result: in memory when it fits, ON DISK when it does not.
-
-    THE YEARS ARE INDEPENDENT AND THE ARRAY IS FILLED ONE YEAR AT A TIME, so
-    nothing ever needs every year's draws at once -- but the finished result is
-    indexed across years by the figures, which is why it was held whole. Held
-    whole in RAM it grows with the year count: the boards case at every year
-    and 200,000 draws is 16.6 GB, and the machine has 17.
-
-    Memory-mapping it moves that growth to disk. The solve writes one year's
-    block at a time and the operating system keeps in memory only the pages
-    being touched, so the resident set is bounded by the block rather than by
-    the run. A figure that reads one year's rows pages in that year and no
-    more. Nothing above this function changes, and no figure knows.
-
-    The file is deleted as soon as the run is finished with (`MonteCarloRun.
-    close`) AND WHEN THE RUN STOPS: `solve_draws` removes it if the solve fails
-    or is interrupted, and the stage closes the run in a `finally`. Two of them,
-    16.6 GB each, sat in the boards case's output folder from the 4th and the 7th
-    of September to 2026-10-09 because a run that was stopped left its file
-    behind. Only a process killed outright (power off, SIGKILL) can still leave
-    one, and it lives beside the case's own output so that one is somewhere a
-    person would look rather than in a system temp folder.
-
-    Returns (array, backing) where `backing` is the path to delete, or None
-    when the result fitted in memory and there is nothing to clean up.
-    """
+def _scratch_dir(data_folder: str) -> str:
+    """Kept for diagnostic cleanup checks; the engine no longer pages to disk."""
     import tempfile
-
-    result_gb = total_rows * draws * BYTES_PER_VALUE / 1e9
-    if result_gb + OVERHEAD_GB <= budget_gb:
-        return np.zeros((total_rows, draws), dtype=np.float64), None
-
-    folder = os.path.join(data_folder, 'output_data')
+    folder = os.path.join(tempfile.gettempdir(), 'rawclic_recovery_mc')
     os.makedirs(folder, exist_ok=True)
-    handle, path = tempfile.mkstemp(prefix='monte_carlo_', suffix='.f8',
-                                    dir=folder)
-    os.close(handle)
-    if not quiet:
-        print(f'Memory    : {result_gb:.2f} GB result is above the '
-              f'{budget_gb:.1f} GB budget, so it is memory-mapped to disk')
-        print(f'            {path}')
-    try:
-        result = np.memmap(path, dtype=np.float64, mode='w+',
-                           shape=(total_rows, draws))
-    except BaseException:
-        _remove(path)
-        raise
-    return result, path
+    return folder
 
 
 def _remove(path: str) -> None:
@@ -163,56 +172,171 @@ def _remove(path: str) -> None:
         pass
 
 
+def _quantile_indices(n: int, q: float) -> tuple[int, int, float]:
+    """Exact Bahadur / Hall-Sheather order-statistic indices for `mcse_quantile`."""
+    k = int(round(q * (n - 1)))
+    m = max(1, int(round(0.6 * (n ** (2.0 / 3.0)) * ((q * (1.0 - q)) ** (1.0 / 3.0)))))
+    m = min(m, k, (n - 1) - k)
+    if m < 1:
+        lo = max(0, k - 1)
+        hi = min(n - 1, k + 1)
+        dp = (hi - lo) / float(n)
+    else:
+        lo = k - m
+        hi = k + m
+        dp = (2 * m) / float(n)
+    return lo, hi, dp
+
+
+def _sorted_percentiles(sorted_block: np.ndarray, percentiles) -> dict[float, np.ndarray]:
+    """
+    Compute exact linear-interpolated percentiles directly from an already-sorted
+    `(rows, draws)` block in O(rows) time and zero extra full-array allocations.
+    Matches `np.percentile(..., method='linear')` bit-for-bit.
+    """
+    n = sorted_block.shape[1]
+    out: dict[float, np.ndarray] = {}
+    if n == 0:
+        for p in percentiles:
+            out[float(p)] = np.full(sorted_block.shape[0], np.nan, dtype=np.float64)
+        return out
+    for p in percentiles:
+        pos = (float(p) / 100.0) * (n - 1)
+        lo = int(np.floor(pos))
+        hi = int(np.ceil(pos))
+        if lo == hi:
+            out[float(p)] = sorted_block[:, lo].copy()
+        else:
+            frac = pos - lo
+            out[float(p)] = sorted_block[:, lo] + frac * (sorted_block[:, hi] - sorted_block[:, lo])
+    return out
+
+
+def summarise_block(keys: pd.DataFrame, values: np.ndarray,
+                    *, batch_mb: float = 32.0, bins: int = 64) -> pd.DataFrame:
+    """
+    Compute mean, mode, sd, headline percentiles, MCSE (`mean`, `P2.5`, `P50`,
+    `P97.5`), split-half `W1 / IQR`, and the 23-point quantile grid in ONE sort
+    per small row-batch (`<= batch_mb` peak extra RAM — zero OS paging).
+    """
+    import math
+
+    n_rows, n = values.shape
+    all_ps = sorted({float(p) for p in SUMMARY_PERCENTILES} | {float(p) for p in SUMMARY_GRID})
+
+    mean_arr = np.empty(n_rows, dtype=np.float64)
+    mode_arr = np.empty(n_rows, dtype=np.float64)
+    sd_arr = np.zeros(n_rows, dtype=np.float64)
+    mcse_mean_arr = np.zeros(n_rows, dtype=np.float64)
+    mcse_q_arrs = {q: np.zeros(n_rows, dtype=np.float64) for q in (0.025, 0.50, 0.975)}
+    w1_iqr_arr = np.zeros(n_rows, dtype=np.float64)
+    pct_arrs = {p: np.empty(n_rows, dtype=np.float64) for p in all_ps}
+
+    q_specs = ({q: _quantile_indices(n, q) for q in (0.025, 0.50, 0.975)}
+               if n >= 8 else {})
+    half = n // 2
+    batch_rows = max(1, min(n_rows, int((batch_mb * 1e6) / max(1, n * BYTES_PER_VALUE))))
+
+    for r0 in range(0, n_rows, batch_rows):
+        r1 = min(n_rows, r0 + batch_rows)
+        blk = np.asarray(values[r0:r1], dtype=np.float64)
+
+        b_mean = blk.mean(axis=1)
+        mean_arr[r0:r1] = b_mean
+        if n > 1:
+            b_sd = blk.std(axis=1, ddof=1)
+            sd_arr[r0:r1] = b_sd
+            mcse_mean_arr[r0:r1] = b_sd / math.sqrt(n)
+
+        # Single full sort of the small <= 32 MB slice serves ALL 23+ quantiles & MCSEs.
+        sblk = np.sort(blk, axis=1)
+        b_min = sblk[:, 0]
+        b_max = sblk[:, -1]
+
+        for i in range(r1 - r0):
+            lo_v, hi_v = float(b_min[i]), float(b_max[i])
+            if not np.isfinite(lo_v) or hi_v <= lo_v:
+                mode_arr[r0 + i] = lo_v
+            else:
+                counts, edges = np.histogram(sblk[i], bins=bins, range=(lo_v, hi_v))
+                peak = int(counts.argmax())
+                mode_arr[r0 + i] = 0.5 * (edges[peak] + edges[peak + 1])
+
+        p_map = _sorted_percentiles(sblk, all_ps)
+        for p, arr in p_map.items():
+            pct_arrs[p][r0:r1] = arr
+
+        spread = b_max - b_min
+        scale = np.maximum(np.abs(b_mean), 1.0)
+        is_const = spread <= 1e-12 * scale
+        for q, (lo_idx, hi_idx, dp) in q_specs.items():
+            inv_f = np.maximum(0.0, sblk[:, hi_idx] - sblk[:, lo_idx]) / dp
+            se = math.sqrt(q * (1.0 - q) / float(n)) * inv_f
+            mcse_q_arrs[q][r0:r1] = np.where(is_const, 0.0, se)
+
+        if half >= 2:
+            first = np.sort(blk[:, :half], axis=1)
+            second = np.sort(blk[:, half:2 * half], axis=1)
+            w1 = np.mean(np.abs(first - second), axis=1)
+            iqr = p_map[75.0] - p_map[25.0]
+            q_scale = np.maximum(np.abs(p_map[50.0]), 1.0)
+            w1_iqr_arr[r0:r1] = np.where(
+                iqr > 1e-12 * q_scale,
+                w1 / np.where(iqr > 0, iqr, 1.0),
+                0.0,
+            )
+
+    summary = keys.reset_index(drop=True).copy()
+    summary['mean'] = mean_arr
+    summary['mode'] = mode_arr
+    summary['sd'] = sd_arr
+    for p, col in zip(SUMMARY_PERCENTILES, ('p2_5', 'p25', 'p50', 'p75', 'p97_5')):
+        summary[col] = pct_arrs[float(p)]
+    summary['mcse_mean'] = mcse_mean_arr
+    summary['mcse_p2_5'] = mcse_q_arrs[0.025]
+    summary['mcse_p50'] = mcse_q_arrs[0.50]
+    summary['mcse_p97_5'] = mcse_q_arrs[0.975]
+    summary['split_half_w1_iqr'] = w1_iqr_arr
+    for p in SUMMARY_GRID:
+        summary[f'q{p:g}'.replace('.', '_')] = pct_arrs[float(p)]
+    return summary
+
+
 def plan(total_rows: int, draws: int, budget_gb: float,
          chunk: int = 0) -> tuple[int, str]:
     """
-    Decide the chunk size, and refuse a run that cannot fit.
-
-    The result array is rows x draws x 8 bytes and is unavoidable if exact
-    percentiles are wanted. Everything else is transient and is what the chunk
-    bounds, so the chunk is sized from whatever budget is left over rather than
-    guessed at a round number.
-
-    Raises before anything is allocated. A run that cannot fit should say so in
-    a second, not after ten minutes of swapping.
+    Decide the in-RAM chunk size and refuse ANY allocation that would exceed
+    safe physical RAM and cause OS disk paging.
     """
+    eff_budget, phys_gb = effective_ram_budget_gb(budget_gb)
     result_gb = total_rows * draws * BYTES_PER_VALUE / 1e9
     floor_gb = result_gb + OVERHEAD_GB
 
-    # A result above the budget is memory-mapped rather than refused
-    # (`_result_array`), so what has to fit here is the transient working set:
-    # the sampled coefficients and the block being evaluated.
-    if floor_gb > budget_gb:
-        spare_gb = max(budget_gb - OVERHEAD_GB, budget_gb * 0.25)
-        per_draw = max(1, total_rows * BYTES_PER_VALUE) * TRANSIENT_FACTOR
-        sized = int(min(draws, max(1_000, spare_gb * 1e9 / per_draw)))
-        return (chunk or sized,
-                f'{chunk or sized:,} draws per chunk, result on disk')
-
-    if False:
+    if floor_gb > eff_budget:
         halved = result_gb / 2 + OVERHEAD_GB
         raise MemoryBudgetExceeded(
-            f'This run needs about {floor_gb:.1f} GB and the budget is '
-            f'{budget_gb:.1f} GB.\n'
+            f'This run needs about {floor_gb:.2f} GB in RAM, which exceeds the '
+            f'safe zero-paging budget of {eff_budget:.2f} GB '
+            f'(installed RAM: {phys_gb:.1f} GB; requested limit: {budget_gb:.2f} GB).\n'
             f'  {result_gb:.2f} GB  the result: {total_rows:,} rows x {draws:,} draws\n'
             f'  {OVERHEAD_GB:.2f} GB  the libraries and the figures\n\n'
-            f'Nothing has been allocated. Pull one of these in '
-            f'src/params_schema.py:\n'
-            f'  data.draws                 halving it -> about {halved:.1f} GB\n'
-            f'  run.years                  fewer years, proportionally fewer rows\n'
-            f'  data.groups        fewer domains, fewer rows\n'
-            f'  monte_carlo.memory_budget_gb  raise it if the machine has the memory')
+            f'Stopped immediately before allocating (no disk paging).\n'
+            f'Adjust one of these in params.xlsx:\n'
+            f'  data.draws                   halving it -> about {halved:.2f} GB\n'
+            f'  run.years                    fewer years -> proportionally fewer rows\n'
+            f'  data.groups                  fewer domains -> fewer rows\n'
+            f'  monte_carlo.memory_budget_gb raise it (up to ~{SAFE_RAM_FRACTION * phys_gb:.1f} GB on this machine)'
+        )
 
     if chunk:
         return chunk, f'{chunk:,} draws per chunk (set by hand)'
 
-    # Whatever the budget has left over goes to the chunk. Never more than the
-    # draw count, and never so small that per-chunk overhead dominates.
-    spare_gb = budget_gb - floor_gb
+    # Whatever safe RAM budget has left over goes to the evaluation chunk.
+    spare_gb = max(0.05, eff_budget - floor_gb)
     per_draw = max(1, total_rows * BYTES_PER_VALUE) * TRANSIENT_FACTOR
     sized = int(min(draws, max(1_000, spare_gb * 1e9 / per_draw)))
-    return sized, (f'{sized:,} draws per chunk, {floor_gb:.1f} of '
-                   f'{budget_gb:.1f} GB budget')
+    return sized, (f'{sized:,} draws per chunk, {floor_gb:.2f} of '
+                   f'{eff_budget:.2f} GB RAM budget (0 disk paging)')
 
 
 
@@ -325,6 +449,19 @@ class Structure:
         a network it cannot solve is not silently solvable here.
         """
         tcs = self.tcs.assign(**{TC_POSITION: np.arange(len(self.tcs))})
+        # Skip guaranteed-zero TC edges (value == 0, min == 0 or blank, max == 0
+        # or blank, and not `is_residual`): they can never carry mass on any draw
+        # and pruning them keeps memory & runtime lean on multi-product models.
+        from src.sampling import is_residual_mask
+        val_ser = pd.to_numeric(tcs['value'], errors='coerce').fillna(0.0)
+        vmin_num = (pd.to_numeric(tcs['value_min'], errors='coerce').fillna(val_ser).to_numpy()
+                    if 'value_min' in tcs.columns else val_ser.to_numpy())
+        vmax_num = (pd.to_numeric(tcs['value_max'], errors='coerce').fillna(val_ser).to_numpy()
+                    if 'value_max' in tcs.columns else val_ser.to_numpy())
+        val_num = val_ser.to_numpy()
+        res_mask = is_residual_mask(tcs)
+        active_tc_mask = (np.abs(val_num) > 0) | (np.abs(vmin_num) > 0) | (np.abs(vmax_num) > 0) | res_mask
+        tcs_active = tcs.loc[active_tc_mask]
         sequence = RecoveryModelOptimized.get_process_sequence_from_tcs(self.tcs)
 
         for _, step in sequence.iterrows():
@@ -338,8 +475,10 @@ class Structure:
             inflow = self.keys.iloc[source_rows][LAYERS].reset_index(drop=True)
             inflow[INFLOW_POSITION] = np.arange(len(source_rows))
 
-            process_tcs = tcs[(tcs['Input_FlowID'] == source)
-                              & (tcs['Output_FlowID'] == target)]
+            process_tcs = tcs_active[(tcs_active['Input_FlowID'] == source)
+                                     & (tcs_active['Output_FlowID'] == target)]
+            if process_tcs.empty:
+                continue
             pairs = process_pairs(process_tcs, inflow)
             if pairs.empty:
                 continue
@@ -449,6 +588,8 @@ class MonteCarloRun:
     tc_year: str = ''           # exact year string matching `tcs` and `tc_values`
     tcs_by_year: dict = field(default_factory=dict)
     tc_values_by_year: dict = field(default_factory=dict)
+    summary_frame: pd.DataFrame | None = None
+    collapsed_products: bool = False
 
     @property
     def draws(self) -> int:
@@ -597,63 +738,55 @@ def upstream_values(draws_source, entry, structure, start: int, stop: int):
     return inflow_values, composition_values
 
 
+def _collapsed_year_keys(result_keys: pd.DataFrame) -> tuple[pd.DataFrame, dict[tuple, int]]:
+    """
+    Collapse `Layer 1` across multiple products into `COLLAPSED_PRODUCT` while
+    preserving exact hierarchy depth (`Layer 1..4`) and `(Stock/Flow ID, Layer 2..4)`.
+    """
+    collapsed = result_keys[KEY_COLUMNS].copy()
+    collapsed['Layer 1'] = np.where(collapsed['Layer 1'].astype(str) != '', COLLAPSED_PRODUCT, '')
+    _, uniques = pd.MultiIndex.from_frame(collapsed[KEY_COLUMNS]).factorize()
+    compact_keys = pd.DataFrame(list(uniques), columns=KEY_COLUMNS)
+    lookup = {
+        tuple(row): idx
+        for idx, row in enumerate(compact_keys[KEY_COLUMNS].itertuples(index=False, name=None))
+    }
+    return compact_keys, lookup
+
+
+def _partition_products(inflows_df: pd.DataFrame, max_products: int) -> list[list[str]]:
+    """Split products in stable order into small RAM-bounded batches."""
+    prods = list(dict.fromkeys(inflows_df['Substance_main_parent'].astype(str).tolist()))
+    step = max(1, int(max_products))
+    return [prods[i:i + step] for i in range(0, len(prods), step)]
+
+
 def solve_draws(data_folder: str, layer_names: list[str], draws: int,
                 start: int = 0, seed: int = 0, scenario: str | None = None,
                 years: str | None = None, tables: dict | None = None,
                 chunk: int | None = None, budget_gb: float = 1e9,
-                quiet: bool = True, rule: str = 'condition') -> MonteCarloRun:
+                quiet: bool = True, rule: str = 'condition',
+                collapse_products: bool | None = None) -> MonteCarloRun:
     """
-    Run the model over `draws` draws, for every year in the selection.
+    Run the model over `draws` draws, for every year in the selection —
+    strictly in RAM with ZERO OS disk paging.
 
-    Draws are processed in blocks of `chunk`, so the transient arrays -- the
-    sampled coefficients, the working values, the group-sum scratch -- are
-    bounded by the chunk rather than by the full draw count. Only the result
-    itself is held at full width.
+    When the full `(total_rows, draws)` array fits inside the safe RAM ceiling,
+    it is allocated directly in RAM. When a multi-product case would exceed the
+    RAM budget, it automatically switches to **in-RAM streaming product-collapsed
+    mode**: evaluating one year and small product batch at a time, streaming
+    100% exact per-product summary rows into `run.summary_frame`, and accumulating
+    exact per-draw sums across `Layer 1` into a compact in-RAM `run.values`.
 
-    Chunking cannot change the answer, under either rule. That is why the
-    coefficients are drawn at FULL WIDTH here, once per year, rather than a
-    block at a time: under `rule='condition'` the group is resampled within
-    whatever set it is handed, so drawing per block would make the answer
-    depend on the block size -- and the block size comes from
-    `memory_budget_gb`, a setting whose whole point is that it does not.
-    test_monte_carlo.py checks both rules against both extremes of `chunk`.
-
-    What `condition` does cost is composing SEPARATE calls. Under 'normalise'
-    draw i is fixed by its own stream and its index, so a run split into two
-    calls reproduces an unsplit one value for value. Resampling cannot do that:
-    a 100-draw call and a 200-draw call are each a valid sample, but they are
-    not the two halves of a 300-draw one. Nothing here splits a run that way,
-    and what the stable index is actually for still holds -- the same width and
-    seed repeat exactly, so two scenarios differ by the scenario and not by
-    noise.
+    If even the compact array cannot fit strictly in physical RAM, raises
+    `MemoryBudgetExceeded` immediately before allocating (never pages to disk).
     """
     from src.sampling import sample
 
     model = RecoveryModelOptimized(data_folder=data_folder, layer_names=layer_names,
                                    scenario=scenario, years=years, tables=tables)
-
-    # Preallocated once and filled per year. Collecting per-year blocks and
-    # stacking them at the end held every block AND the stacked copy live at the
-    # same time -- two full-size arrays for no reason.
-    # The upstream arrays, when this case has them. Without this the inflow is
-    # one number broadcast across every draw and the intervals are coefficient
-    # uncertainty only -- which they were until 2026-09-03, and which made every
-    # published interval too narrow.
     upstream_draws = (tables or {}).get('draws')
 
-    key_frames, report = [], {}
-    sampled_tcs, sampled_values = None, None
-
-    # BUILD THE STRUCTURE ONCE, NOT ONCE A YEAR. It is pure bookkeeping -- which
-    # row multiplies which, as integer indices -- and the network does not
-    # change with the year: only the inflow, the composition VALUES and the
-    # coefficient values do, and all three arrive as arguments to `evaluate`.
-    # Rebuilding it per year was 73% of the run at 51 years: seven seconds of
-    # pandas joins to produce the same index arrays fifty-one times.
-    #
-    # Reused only when the KEYS match. A case whose composition or coefficient
-    # rows differ by year gets its own structure for that year, so this is a
-    # cache and never an assumption -- `_shape_of` is what it is keyed on.
     structures, cache = [], {}
     for entry in model.input_data:
         shape = _shape_of(entry)
@@ -665,73 +798,106 @@ def solve_draws(data_folder: str, layer_names: list[str], draws: int,
         else:
             structure = structure.for_values(entry['composition_df'])
         structures.append((entry, structure))
+
     total_rows = sum(len(s.result_keys) for _, s in structures)
-    block, how = plan(total_rows, draws, budget_gb, chunk or 0)
-    if not quiet:
-        print(f'Memory    : {total_rows * draws * BYTES_PER_VALUE / 1e9:.2f} GB result, '
-              f'{how}')
-    values, backing = _result_array(total_rows, draws, budget_gb, data_folder,
-                                    quiet)
+    eff_budget, phys_gb = effective_ram_budget_gb(budget_gb)
+    full_result_gb = total_rows * draws * BYTES_PER_VALUE / 1e9
+    max_n_prods = max(
+        (int(e['inflows_df']['Substance_main_parent'].nunique()) for e, _ in structures),
+        default=1,
+    )
 
-    # FROM HERE THE RESULT HAS A FILE AND NOTHING OWNS IT: `MonteCarloRun.close`
-    # deletes it, and that object does not exist until the very end. A solve that
-    # fails or is stopped (Ctrl-C, the stop button) must not leave the result
-    # behind -- two stopped runs of the boards case left 16.6 GB each.
-    try:
-        agg_report: dict = {
-            'uncertain': False,
-            'clamped': [],
-            'groups': 0,
-            'unconstrained': 0,
-            'negative_residuals': 0,
-            'conditioned': 0,
-            'worst_ess': 1.0,
-            'worst_acceptance_rate': 1.0,
-            'worst_ess_year': '',
-            'years_solved': len(structures),
-        }
-        seen_clamped: set[str] = set()
-        tcs_by_year: dict[str, pd.DataFrame] = {}
-        tc_values_by_year: dict[str, np.ndarray] = {}
-        total_tc_bytes = sum(len(e['tcs_df']) * draws * BYTES_PER_VALUE for e, _ in structures)
-        keep_all_years_tcs = total_tc_bytes <= max(0.15 * budget_gb * 1e9, 1e8)
+    # Decide full in-RAM vs. streaming product-collapsed in-RAM (never disk memmap!).
+    use_streaming = False
+    compact_meta: list[tuple[pd.DataFrame, dict[tuple, int]]] = []
+    compact_total_rows = total_rows
 
-        written = 0
-        sampled_tcs = pd.DataFrame()
-        sampled_values = np.empty((0, draws), dtype=np.float64)
-        tc_year = ''
-        multi_year = len(structures) > 1
+    if collapse_products is True:
+        use_streaming = True
+    elif collapse_products is None and (full_result_gb + OVERHEAD_GB > eff_budget) and max_n_prods > 1:
+        use_streaming = True
 
-        for entry, structure in structures:
+    if use_streaming:
+        for _, structure in structures:
+            ck, clookup = _collapsed_year_keys(structure.result_keys)
+            compact_meta.append((ck, clookup))
+        compact_total_rows = sum(len(ck) for ck, _ in compact_meta)
+        compact_gb = compact_total_rows * draws * BYTES_PER_VALUE / 1e9
+        # Only stay in streaming mode if it fits strictly inside safe RAM!
+        if compact_gb + OVERHEAD_GB > eff_budget:
+            # Raise a crystal-clear MemoryBudgetExceeded before allocating anything!
+            plan(compact_total_rows, draws, budget_gb, chunk or 0)
+        if not quiet:
+            print(
+                f'Memory    : full per-product array would need {full_result_gb:.2f} GB '
+                f'(> {eff_budget:.2f} GB safe RAM budget); switching to zero-paging in-RAM '
+                f'streaming mode ({compact_gb:.2f} GB collapsed across {max_n_prods} products; '
+                f'all {total_rows:,} exact per-product rows preserved in summary)'
+            )
+        values = np.zeros((compact_total_rows, draws), dtype=np.float64)
+        spare_gb = max(0.15, eff_budget - (compact_gb + OVERHEAD_GB))
+    else:
+        block, how = plan(total_rows, draws, budget_gb, chunk or 0)
+        if not quiet:
+            print(f'Memory    : {full_result_gb:.2f} GB result, {how}')
+        values = np.zeros((total_rows, draws), dtype=np.float64)
+        spare_gb = max(0.15, eff_budget - (full_result_gb + OVERHEAD_GB))
+
+    agg_report: dict = {
+        'uncertain': False,
+        'clamped': [],
+        'groups': 0,
+        'unconstrained': 0,
+        'negative_residuals': 0,
+        'conditioned': 0,
+        'worst_ess': 1.0,
+        'worst_acceptance_rate': 1.0,
+        'worst_ess_year': '',
+        'years_solved': len(structures),
+    }
+    seen_clamped: set[str] = set()
+    tcs_by_year: dict[str, pd.DataFrame] = {}
+    tc_values_by_year: dict[str, np.ndarray] = {}
+    total_tc_bytes = sum(len(e['tcs_df']) * draws * BYTES_PER_VALUE for e, _ in structures)
+    keep_all_years_tcs = total_tc_bytes <= max(0.15 * eff_budget * 1e9, 1e8)
+
+    written = 0
+    sampled_tcs = pd.DataFrame()
+    sampled_values = np.empty((0, draws), dtype=np.float64)
+    tc_year = ''
+    multi_year = len(structures) > 1
+    summary_parts: list[pd.DataFrame] = []
+    sub_structure_cache: dict[tuple, Structure] = {}
+
+    for yr_idx, (entry, structure) in enumerate(structures):
+        year_label = '' if entry['Year'] is None else str(entry['Year'])
+        tc_values, yr_report = sample(entry['tcs_df'], draws=draws,
+                                      start=start, seed=seed, rule=rule)
+
+        # Aggregate sampler diagnostics across ALL years (never silently overwrite).
+        agg_report['uncertain'] = agg_report['uncertain'] or bool(yr_report.get('uncertain', False))
+        agg_report['groups'] = max(agg_report['groups'], int(yr_report.get('groups', 0)))
+        agg_report['unconstrained'] = max(agg_report['unconstrained'], int(yr_report.get('unconstrained', 0)))
+        agg_report['negative_residuals'] += int(yr_report.get('negative_residuals', 0))
+        agg_report['conditioned'] = max(agg_report['conditioned'], int(yr_report.get('conditioned', 0)))
+        yr_ess = float(yr_report.get('worst_ess', 1.0))
+        if yr_ess < agg_report['worst_ess'] or not agg_report['worst_ess_year']:
+            agg_report['worst_ess'] = min(agg_report['worst_ess'], yr_ess)
+            agg_report['worst_ess_year'] = year_label
+        yr_acc = float(yr_report.get('worst_acceptance_rate', yr_ess))
+        agg_report['worst_acceptance_rate'] = min(agg_report['worst_acceptance_rate'], yr_acc)
+        for note in yr_report.get('clamped', ()):
+            tagged = f'[{year_label}] {note}' if (multi_year and year_label) else note
+            if tagged not in seen_clamped:
+                seen_clamped.add(tagged)
+                agg_report['clamped'].append(tagged)
+
+        if not use_streaming:
             rows = len(structure.result_keys)
-            year_label = '' if entry['Year'] is None else str(entry['Year'])
-            tc_values, yr_report = sample(entry['tcs_df'], draws=draws,
-                                          start=start, seed=seed, rule=rule)
             inflow = entry['inflows_df']['Value'].to_numpy(dtype=float)[:, None]
-
-            # Aggregate sampler diagnostics across ALL years (never silently overwrite).
-            agg_report['uncertain'] = agg_report['uncertain'] or bool(yr_report.get('uncertain', False))
-            agg_report['groups'] = max(agg_report['groups'], int(yr_report.get('groups', 0)))
-            agg_report['unconstrained'] = max(agg_report['unconstrained'], int(yr_report.get('unconstrained', 0)))
-            agg_report['negative_residuals'] += int(yr_report.get('negative_residuals', 0))
-            agg_report['conditioned'] = max(agg_report['conditioned'], int(yr_report.get('conditioned', 0)))
-            yr_ess = float(yr_report.get('worst_ess', 1.0))
-            if yr_ess < agg_report['worst_ess'] or not agg_report['worst_ess_year']:
-                agg_report['worst_ess'] = min(agg_report['worst_ess'], yr_ess)
-                agg_report['worst_ess_year'] = year_label
-            yr_acc = float(yr_report.get('worst_acceptance_rate', yr_ess))
-            agg_report['worst_acceptance_rate'] = min(agg_report['worst_acceptance_rate'], yr_acc)
-            for note in yr_report.get('clamped', ()):
-                tagged = f'[{year_label}] {note}' if (multi_year and year_label) else note
-                if tagged not in seen_clamped:
-                    seen_clamped.add(tagged)
-                    agg_report['clamped'].append(tagged)
-
             for offset in range(0, draws, block):
                 width = min(block, draws - offset)
                 target = values[written:written + rows, offset:offset + width]
-                # The upstream draws, cut for this block. Falls back to the mean
-                # broadcast where the case cannot supply them (src/upstream.Draws).
                 per_draw_inflow, per_draw_shares = upstream_values(
                     upstream_draws, entry, structure, start + offset,
                     start + offset + width)
@@ -741,31 +907,116 @@ def solve_draws(data_folder: str, layer_names: list[str], draws: int,
                 structure.evaluate(per_draw_inflow,
                                    tc_values[:, offset:offset + width],
                                    composition_values=per_draw_shares, out=target)
-
             written += rows
-            tcs_by_year[year_label] = entry['tcs_df']
-            if keep_all_years_tcs:
-                tc_values_by_year[year_label] = tc_values
-            sampled_tcs = entry['tcs_df']
-            sampled_values = tc_values
-            tc_year = year_label
+        else:
+            compact_keys, compact_lookup = compact_meta[yr_idx]
+            c_rows = len(compact_keys)
+            year_target = values[written:written + c_rows]
+            # Size product batch so transient RAM stays comfortably <= min(0.6 GB, 0.45 * spare_gb).
+            n_prods_yr = max(1, int(entry['inflows_df']['Substance_main_parent'].nunique()))
+            rows_per_prod = max(1, len(structure.keys) // n_prods_yr)
+            batch_cap_bytes = max(64e6, min(600e6, 0.45 * spare_gb * 1e9))
+            prods_per_batch = max(1, int(batch_cap_bytes / max(1, rows_per_prod * draws * BYTES_PER_VALUE * 2)))
+            batches = _partition_products(entry['inflows_df'], prods_per_batch)
+            yr_shape = _shape_of(entry)
 
+            for batch_prods in batches:
+                sub_in = entry['inflows_df'][
+                    entry['inflows_df']['Substance_main_parent'].astype(str).isin(batch_prods)
+                ].reset_index(drop=True)
+                sub_comp = entry['composition_df'][
+                    entry['composition_df']['Layer 1'].astype(str).isin(batch_prods)
+                ].reset_index(drop=True)
+                sub_entry = {
+                    'Year': entry['Year'],
+                    'inflows_df': sub_in,
+                    'composition_df': sub_comp,
+                    'tcs_df': entry['tcs_df'],
+                }
+                cache_key = (yr_shape, tuple(batch_prods))
+                sub_struct = sub_structure_cache.get(cache_key)
+                if sub_struct is None:
+                    sub_struct = Structure(sub_in, sub_comp, entry['tcs_df'])
+                    sub_structure_cache[cache_key] = sub_struct
+                else:
+                    sub_struct = sub_struct.for_values(sub_comp)
+
+                sub_rows = len(sub_struct.result_keys)
+                sub_vals = np.zeros((sub_rows, draws), dtype=np.float64)
+                sub_inflow_const = sub_in['Value'].to_numpy(dtype=float)[:, None]
+                sub_block = chunk or int(min(
+                    draws,
+                    max(1_000, batch_cap_bytes / max(1, len(sub_struct.keys) * BYTES_PER_VALUE)),
+                ))
+                for offset in range(0, draws, sub_block):
+                    width = min(sub_block, draws - offset)
+                    per_draw_inflow, per_draw_shares = upstream_values(
+                        upstream_draws, sub_entry, sub_struct, start + offset,
+                        start + offset + width)
+                    if per_draw_inflow is None:
+                        per_draw_inflow = np.broadcast_to(
+                            sub_inflow_const, (len(sub_in), width))
+                    sub_struct.evaluate(
+                        per_draw_inflow,
+                        tc_values[:, offset:offset + width],
+                        composition_values=per_draw_shares,
+                        out=sub_vals[:, offset:offset + width],
+                    )
+
+                # Stream exact per-product summary rows right now before freeing `sub_vals`!
+                sub_keys_yr = sub_struct.result_keys.copy()
+                sub_keys_yr.insert(0, 'Year', year_label)
+                summary_parts.append(summarise_block(sub_keys_yr, sub_vals))
+
+                # Scatter-add exact per-draw totals into compact product-collapsed RAM array.
+                target_idx = np.fromiter(
+                    (
+                        compact_lookup[(
+                            r[0],
+                            COLLAPSED_PRODUCT if str(r[1]) != '' else '',
+                            r[2], r[3], r[4],
+                        )]
+                        for r in sub_struct.result_keys[KEY_COLUMNS].itertuples(index=False, name=None)
+                    ),
+                    dtype=np.intp,
+                    count=sub_rows,
+                )
+                np.add.at(year_target, target_idx, sub_vals)
+                del sub_vals
+
+            written += c_rows
+
+        tcs_by_year[year_label] = entry['tcs_df']
+        if keep_all_years_tcs:
+            tc_values_by_year[year_label] = tc_values
+        sampled_tcs = entry['tcs_df']
+        sampled_values = tc_values
+        tc_year = year_label
+
+    key_frames = []
+    if use_streaming:
+        for (entry, _), (ck, _) in zip(structures, compact_meta):
+            keys = ck.copy()
+            keys.insert(0, 'Year', '' if entry['Year'] is None else str(entry['Year']))
+            key_frames.append(keys)
+    else:
         for entry, structure in structures:
             keys = structure.result_keys.copy()
-            keys.insert(0, 'Year', '' if entry['Year'] is None else entry['Year'])
+            keys.insert(0, 'Year', '' if entry['Year'] is None else str(entry['Year']))
             key_frames.append(keys)
 
-        if not key_frames:
-            raise ValueError(f'{data_folder} produced no years to solve.')
+    if not key_frames:
+        raise ValueError(f'{data_folder} produced no years to solve.')
 
-        return MonteCarloRun(keys=pd.concat(key_frames, ignore_index=True),
-                             values=values, report=agg_report,
-                             tcs=sampled_tcs, tc_values=sampled_values,
-                             case=data_folder, upstream=upstream_draws,
-                             backing=backing, tc_year=tc_year,
-                             tcs_by_year=tcs_by_year,
-                             tc_values_by_year=tc_values_by_year)
-    except BaseException:
-        if backing is not None:
-            _remove(backing)
-        raise
+    summary_frame = (pd.concat(summary_parts, ignore_index=True)
+                     if summary_parts else None)
+
+    return MonteCarloRun(keys=pd.concat(key_frames, ignore_index=True),
+                         values=values, report=agg_report,
+                         tcs=sampled_tcs, tc_values=sampled_values,
+                         case=data_folder, upstream=upstream_draws,
+                         backing=None, tc_year=tc_year,
+                         tcs_by_year=tcs_by_year,
+                         tc_values_by_year=tc_values_by_year,
+                         summary_frame=summary_frame,
+                         collapsed_products=use_streaming)

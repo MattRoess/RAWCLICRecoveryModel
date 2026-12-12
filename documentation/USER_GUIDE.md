@@ -63,7 +63,7 @@ Use this tier for fast turnaround or whenever a Stock-and-Flow model exports det
    |---|---|---|
    | `Year` | Yes | Calendar year (e.g., `2020`, `2025`, …, `2070`). Any time horizon or step size works. |
    | `Stock/Flow ID` | Yes | Name of the entry flow (must match the initial `Input_FlowID` in `case.xlsx`, e.g., `F1-2` or `1_collected`). |
-   | `Layer 1` | Yes | Product or product-type key (e.g., `BEV`, `HP010101`, `PV_Module`). |
+   | `Layer 1` | Yes | Product or product-type key (e.g., `BEV`, `HeatPump_A`, `PV_Module`). |
    | `Value` | Yes | Mass entering the recovery system in that year (must be `>= 0`). |
    | `Unit` | Yes | Consistent mass unit (`kg`, `t`, `Mg`, `kt`, `Mt`, `g`). |
    | `Scenario` | Optional | Scenario label if multiple trajectories exist. |
@@ -126,30 +126,45 @@ Everything product-specific lives in **7 editable tables** inside `data/database
 | `materials.csv` | Canonical catalogue of metals, alloys, elements, and non-metals (metals strictly first, seeded read-only from `../RAWCLICMaterials/`). | Auto-maintained by Stage `01`; add aliases if needed. |
 | `processes.csv` | Canonical recovery processes & technologies with Metal Wheel `carrier_system` links. | Auto-maintained by Stage `01`; link new smelters to their carrier system. |
 | `metal_wheel.csv` | **UNEP (2013) / Reuter et al. (2019) / Nakajima et al. (2010–2011) Metal Wheel** (`191` rows across `10` carrier-metal systems: `Fe_steel`, `Cu_smelting`, `Al_remelting`, `Zn_smelting`, `Pb_smelting`, `Ni_Co_smelting`, `Sn_smelting`, `Mg_remelting`, `REE_magnet`, `Battery_hydromet`). | Reference metallurgy table; automatically validates TCs (`WARNING [MW]`) and optionally fills Ring-4 zeros. |
-| `transfer_coefficients.csv` | Common TC library across `current` and `improved` periods with `value, value_min, value_max`, `tc_type`, `source`, and `status` (`measured`, `literature`, `estimated`, `rule_fixed`, `placeholder`). | Auto-harvested by Stage `01`; placeholders are **never** auto-filled unless explicitly requested. |
+| `transfer_coefficients.csv` | Common TC library across `current` and `improved` periods with `value, value_min, value_max`, `tc_type`, `source`, `status`, colour-coded **`source_origin`**, and explicit **`estimation_method`**. | Auto-harvested by Stage `01`; edit `source_origin` / `estimation_method` in `recovery_database.xlsx` or CSV (preserved across rebuilds). Placeholders are **never** auto-filled unless explicitly requested. |
+
+### Colour-Coded TC Provenance (`recovery_database.xlsx`)
+Every row in `transfer_coefficients.csv` and the `transfer_coefficients` sheet of `data/database/recovery_database.xlsx` (and `data/raw/database_local/recovery_database.xlsx`) is tagged with `source_origin` and `estimation_method` and highlighted with a colourblind-safe fill (see the visual legend on the `read_me` tab):
+
+| `source_origin` | Excel Colour | Meaning |
+|---|---|---|
+| `measured` | Soft green (`#D9F2E6`) | Direct plant, teardown, or laboratory measurement (highest evidence). |
+| `peer_reviewed_literature` | Soft blue (`#DCEBF7`) | Published peer-reviewed paper, UNEP Metal Wheel, or technical report. |
+| `internet_source` | Soft teal (`#D6F0F2`) | Online / web / industry source found on the internet (URL/source noted; verify quality). |
+| `pure_estimate` | Soft amber/orange (`#FFE8CC`) | Pure expert/engineering estimate or proxy — check `estimation_method` for **how** it was derived. |
+| `physical_rule` | Soft grey (`#ECEFF1`) | Definitional or thermodynamic rule (`rest` → loss = `1.0`, `is_residual = 1`, Metal Wheel Ring-4 zero). |
+| `placeholder` | Soft rose/red (`#FADBD8`) | Unverified temporary placeholder — **never** auto-filled by default; must be replaced before publication. |
 
 ### Private Local Overlay for Unpublished Data
 Place private rows in `data/raw/database_local/` (`studies.csv`, `translations.csv`, `material_rules.csv`, `transfer_coefficients.csv`, etc.). Whenever an active case sits under `data/raw/` or `data/heat_pump*`, Stage `01` automatically builds/syncs `data/raw/database_local/` and layers it on top of public `data/database/` at runtime — **zero private entries ever touch the public database or git**.
 
 ---
 
-## 4. What the User Has to Do — Step-by-Step (`00` → `05` + `99`)
+## 4. What the User Has to Do — Step-by-Step (`00` → `05` + `99`, Zero Coding)
 
-### Workflow A — Running an Existing Study
-1. **Select your study** in `src/params_schema.py`:
-   - Set `run.study = '<study_id>'` (any row in `studies.csv`, e.g., `'electronics'`, `'tractionmotors'`, `'batteries'`, or your private local study), **or** leave `run.study = ''` and set `run.data_folder = 'data/<your_case>'`.
-   - Optionally adjust `run.years` (e.g., `''` for all years, `'2020-2070, 5'` for every 5th year), `data.draws` (e.g., `10000` for fast checks, `200000` for publication runs), and `run.working_unit` (`'kg'`, `'t'`, `'Mg'`).
-2. **Run the pipeline in order (press Run on each script):**
+### Workflow A — Running an Existing Study (No Python Editing Required!)
+1. **Open `params.xlsx` in Excel** (the non-coder control panel in the repository root):
+   - Read the **`Quick_Start`** tab for the 3-step guide and live list of available studies.
+   - Switch to the **`parameters`** tab and edit **ONLY the light-blue `value` cells**:
+     - Pick your study from the **`run.study`** dropdown (e.g., `electronics`, `tractionmotors`, `batteries`, or your private local study) — or leave `run.study` blank and enter a folder path in `run.data_folder`.
+     - Optionally adjust `run.years` (e.g., blank = all years, `'2020-2070, 5'` = every 5th year), `data.draws` (e.g., `10000` for quick checks, `200000` for final publication runs), and `run.working_unit` (`kg`, `t`, `Mg`, etc.).
+   - **Save and close `params.xlsx`.** (If a value has a typo, Stage `00` explains in plain English which cell to fix.)
+2. **Run the pipeline scripts in order (press Run on each numbered file):**
 
 | Stage | Script | What It Does | Key Outputs |
 |---|---|---|---|
-| **00** | `00_parameters.py` | Validates settings, lists available studies from `studies.csv`, checks upstream draw paths, regenerates `params.xlsx` & `documentation/PARAMETER_REFERENCE.md`. | `params.xlsx`, `documentation/PARAMETER_REFERENCE.md` |
-| **01** | `01_database_and_translations.py` | Syncs `data/database/` (+ `data/raw/database_local/` for private cases) and inspects active `case.xlsx` workbooks for blank TCs. Pass `--fill` (and optionally `--metal-wheel-zeros`) to auto-fill blanks from the common DB. | `data/database/*`, optional `data/raw/database_local/*` |
+| **00** | `00_parameters.py` | Reads your choices from `params.xlsx`, checks every setting & upstream path, lists available studies, and refreshes `params.xlsx` & `documentation/PARAMETER_REFERENCE.md`. | `params.xlsx`, `documentation/PARAMETER_REFERENCE.md` |
+| **01** | `01_database_and_translations.py` | Syncs `data/database/` (+ `data/raw/database_local/` for private cases), updates colour-coded `recovery_database.xlsx`, and inspects active `case.xlsx` workbooks for blank TCs. Pass `--fill` (and optionally `--metal-wheel-zeros`) to auto-fill blanks from the common DB. | `data/database/*`, optional `data/raw/database_local/*` |
 | **02** | `02_check_inputs.py` | Audits composition closure, TC sum-to-one, layer consistency, duplicates, `tc_type`, and UNEP Metal Wheel thermodynamic rules (`WARNING [MW]`). **Stops before running if any error exists.** | Terminal diagnostic report (writes no files) |
 | **03** | `03_run_model.py` | Solves the deterministic model across all selected years and draws the flowsheet schema (`structure.png`, `structure_coefficients.png`) and deterministic Sankeys (`total.png`, `detail/<resource>.png`). | `<case>/output_data/results*.csv`, `figures/<case>/` |
-| **04** | `04_run_monte_carlo.py` | Runs `PCG64DXSM` Monte Carlo with exact per-group rejection conditioning (`0%` duplicates), computes MCSE (`mean`, `P2.5`, `P50`, `P97.5`), split-half `W1 / IQR`, and 6-metric GSA; writes `recovery_results.xlsx` and all publication figures. | `<case>/output_data/recovery_results.xlsx`, `monte_carlo_summary.csv`, `figures/<case>/` |
+| **04** | `04_run_monte_carlo.py` | Runs `PCG64DXSM` Monte Carlo with exact per-group rejection conditioning (`0%` duplicates; pass `--draws=10000` for quick runs), computes MCSE (`mean`, `P2.5`, `P50`, `P97.5`), split-half `W1 / IQR`, and 6-metric GSA; writes `recovery_results.xlsx` and all publication figures. | `<case>/output_data/recovery_results.xlsx`, `monte_carlo_summary.csv`, `figures/<case>/` |
 | **05** | `05_combine_cases.py` | *(Optional, multi-stream studies)* Adds multiple case folders **per draw** (preserving paired fleet/scenario worlds) for each canonical metal group defined in `materials.csv` + `studies.csv`. | `figures/combined/` |
-| **99** | `99_check_all.py` | Runs all automated code verification suites (`--code`: 9 suites, 183 tests) and/or end-to-end mass balance on your active case. | Pass/fail verification summary |
+| **99** | `99_check_all.py` | Runs all automated code verification suites (`--code`: 9 suites) and/or end-to-end mass balance on your active case. | Pass/fail verification summary |
 
 ### Workflow B — Adding a Brand-New Product / Stock-and-Flow Output (Zero Python Code)
 1. **Create a case folder** (`data/<product>/input_data/` if public, or `data/raw/<product>/input_data/` if unpublished).
@@ -199,6 +214,29 @@ Place private rows in `data/raw/database_local/` (`studies.csv`, `translations.c
 1. **Hierarchical rows are nested:** Never sum `Value` across different `Layer` depths in raw CSVs — always read `Recovered` or `Material fate` in `recovery_results.xlsx`, or filter to one depth first.
 2. **Unspecified `rest` is a conservative lower bound:** Unclassified product mass is tracked explicitly as `rest` and routed to loss rather than scaled up silently.
 3. **Separated recovery vs alloy retention:** Always report `separately recovered` and `retained in alloy` separately (e.g., Cr/Ni retained in steel vs purified Cu cathode), and inspect any `WARNING [MW]` tramp-element flags (such as Cu/Sn entering `Fe_steel` or Fe entering `Al_remelting`).
+
+### 5.4 Troubleshooting for Non-Coders (Common Messages & Fixes)
+
+| What you see | What it means | How to fix it in Excel |
+|---|---|---|
+| `There is a problem with your entries in params.xlsx` | A light-blue cell in `params.xlsx` has an invalid format (e.g., text in `data.draws` or unknown study name). | Open `params.xlsx` → `parameters` tab, pick from the dropdown or enter a valid number, save, and re-run `00_parameters.py`. |
+| `ERROR ... group sums to 0.95 (expected 1.0)` | Outgoing transfer coefficients for one material at one process do not add up to `1.0`. | Open `<case>/input_data/case.xlsx` → `TCs` (or `TCs_improved`), adjust the mode `value` cells in that group so they sum to `1.000`, and re-run `02_check_inputs.py`. |
+| `ERROR ... residual row also specifies min/max` | A row marked `is_residual = 1` also has `value_min` or `value_max` filled in. | Leave `value_min` and `value_max` **blank** on any row with `is_residual = 1` (its value is calculated automatically as `1 − sum(other outputs)`). |
+| `ERROR ... TCs_improved present without improvement_start/end` | Future TCs exist, but the ramp years are missing. | Add `improvement_start` (e.g. `2025`) and `improvement_end` (e.g. `2050`) to the `source` sheet of `case.xlsx`. |
+| `WARNING [MW] Metal Wheel ...` | A transfer coefficient conflicts with metallurgical thermodynamics (e.g., Ring-4 element claimed as recovered, or tramp element like Cu entering steelmaking). | Review the flagged row in `case.xlsx`: verify whether the metal truly enters that smelter or should route to slag/dross (`loss`) or another stream. |
+| `WILDCARD RULES — N row(s) covered by a general rule` | Some TCs use a blank/wildcard parent (`*`) applying to all products. | Normal when all products share one dismantling/sorting rule; check only if you add a new product that needs different TCs. |
+| `MemoryBudgetExceeded` | Even after in-RAM streaming optimization, the requested draw count / years exceeds safe physical RAM (the model stops immediately rather than paging to disk). | Lower `data.draws`, narrow `run.years` (e.g. `2020-2070, 5`), or raise `monte_carlo.memory_budget_gb` in `params.xlsx`. |
+
+### 5.5 Plain-English Glossary
+
+- **Transfer Coefficient (TC):** Fraction (between `0` and `1`) of a material entering a process that leaves in a specific output stream.
+- **Separately recovered (`tc_type = recovery`):** Metal recovered as its own purified secondary product (e.g., refined copper cathode, remelted aluminium ingot, structural steel).
+- **Retained in alloy (`tc_type = retention`):** Alloying element kept inside a host metal melt rather than separated as a pure element (e.g., Cr or Mn staying in recycled steel).
+- **Handed off (`role = handoff`):** Component sent intact to a separate specialised recycling chain (e.g., electronics/PCBs or refrigerants); neither counted as recovered nor lost inside this plant.
+- **`is_residual = 1`:** Marks one sink/loss row in a process group whose draw value is computed automatically as `1 − sum(all other outputs)` so mass is conserved exactly.
+- **MCSE (Monte Carlo Standard Error):** Numerical precision of a reported median or 95% bound from finite draws (smaller = tighter numerical convergence).
+- **Split-half `W1 / IQR`:** Convergence metric comparing the first half of Monte Carlo draws against the second half (`< 0.05` indicates well-converged distributions).
+- **PRCC vs. Shapley variance share:** **PRCC** (`−1` to `+1`) shows the *direction* of a parameter's effect on recovery; **Shapley share** partitions the *fraction of total uncertainty* (`0` to `1`, summing to model `R²`) attributable to each parameter even when inputs are correlated.
 
 ---
 
