@@ -231,6 +231,9 @@ def humanize_name(raw_name: str, scope: str = '') -> str:
         if stripped == text:
             stripped = re.sub(r'^F[_-]?', '', text, flags=re.IGNORECASE)
         text = stripped if stripped else text
+    elif re.fullmatch(r'[A-Z]{1,4}\d+[A-Za-z0-9]*', text):
+        # Preserve standard alloy / refrigerant / chemical grade codes verbatim (e.g., R410A, S235JR).
+        return text
 
     # Split camelCase and underscore/hyphen separators while keeping acronyms intact.
     spaced = re.sub(r'[_-]+', ' ', text)

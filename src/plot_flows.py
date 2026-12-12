@@ -260,8 +260,16 @@ def _sankey_node_colour(node: str, roles: dict[str, str] | None,
 
 
 def render(nodes, links, column, title, subtitle, theme: str,
-           intervals=None, roles: dict[str, str] | None = None):
-    """Lay out and draw the Sankey. Node height and ribbon width are mass."""
+           intervals=None, roles: dict[str, str] | None = None,
+           link_intervals: dict[tuple[str, str], tuple[float, float]] | None = None):
+    """
+    Lay out and draw the Sankey. Node height and ribbon width represent mass.
+
+    When `link_intervals` is provided (Monte Carlo mode), uncertain ribbons draw
+    an Uncertainty-Halo Sankey (Lupton & Allwood style): a solid inner core for
+    the 95% lower bound (`P2.5`) inside a translucent outer halo spanning the
+    95% upper bound (`P97.5`), while deterministic flows stay crisp with no halo.
+    """
     width = 1280 if intervals else 1100
     height = 760 if intervals else 600
     left, right, top, bottom = 24, (280 if intervals else 190), 86, 36
@@ -329,9 +337,22 @@ def render(nodes, links, column, title, subtitle, theme: str,
         mid = (x0 + x1) / 2
         ribbon = Path([(x0, y0), (mid, y0), (mid, y1), (x1, y1)],
                       [Path.MOVETO, Path.CURVE4, Path.CURVE4, Path.CURVE4])
-        axes.add_patch(PathPatch(ribbon, fill=False, edgecolor=colour[source],
-                                 alpha=0.38, linewidth=thickness,
-                                 capstyle='butt', joinstyle='round'))
+        band = link_intervals.get((source, target)) if link_intervals else None
+        if band is not None and (band[1] - band[0]) > 1e-6 * max(value, 1e-12):
+            lo_w = max(band[0] * scale, 0.6)
+            hi_w = max(band[1] * scale, thickness)
+            # Outer translucent 95% upper envelope (`P97.5`)
+            axes.add_patch(PathPatch(ribbon, fill=False, edgecolor=colour[source],
+                                     alpha=0.18, linewidth=hi_w,
+                                     capstyle='butt', joinstyle='round'))
+            # Inner solid core (`P2.5` guaranteed lower bound)
+            axes.add_patch(PathPatch(ribbon, fill=False, edgecolor=colour[source],
+                                     alpha=0.52, linewidth=lo_w,
+                                     capstyle='butt', joinstyle='round'))
+        else:
+            axes.add_patch(PathPatch(ribbon, fill=False, edgecolor=colour[source],
+                                     alpha=0.42, linewidth=thickness,
+                                     capstyle='butt', joinstyle='round'))
 
     # Place node rectangles and ONE single multi-line text block per node
     # (plain English label + value + optional 95% interval, zero text_gap).
@@ -366,8 +387,8 @@ def render(nodes, links, column, title, subtitle, theme: str,
 
 
 def figure_for(case: str, edges, flows, element: str | None, unit: str, theme: str,
-               shows: str = '', of_many: int = 1):
-    """Build one figure, for total mass or for a single element."""
+               shows: str = '', of_many: int = 1, roles: dict[str, str] | None = None):
+    """Build one deterministic Sankey figure, for total mass or a single element."""
     nodes = {flow: mass(frame, element) for flow, frame in flows.items()}
     nodes = {flow: value for flow, value in nodes.items() if value > 1e-12}
     links = [(s, t, mass(frame, element)) for (s, t), frame in edges.items()
@@ -375,8 +396,6 @@ def figure_for(case: str, edges, flows, element: str | None, unit: str, theme: s
     if not links:
         return None
 
-    # A Sankey is one snapshot of a case that may hold several. Saying which,
-    # on the figure, is the fix for it having silently been the first one.
     which = f'{shows}. ' if shows else ''
     if of_many > 1:
         which = f'{shows} — one of {of_many} in this run. '
@@ -386,16 +405,15 @@ def figure_for(case: str, edges, flows, element: str | None, unit: str, theme: s
         depth = max((layer_holding(frame, element) for frame in flows.values()
                      if frame is not None and len(frame)), default='Layer 3')
         elem_disp = plain_label(element, 'material')
-        title = f'{case_disp} — {elem_disp} through the recovery system'
-        subtitle = (f'{which}{depth} rows only (the depth this resource sits at). '
-                    f'Node and ribbon size show mass in {unit}. '
-                    f'{len(nodes)} flows, {len(links)} transfers.')
+        title = f'{case_disp} — {elem_disp} through the recovery system (deterministic)'
+        subtitle = (f'{which}Single-value mode solve; {depth} rows only. '
+                    f'Mass in {unit} ({len(nodes)} flows, {len(links)} transfers).')
     else:
-        title = f'{case_disp} — material flows'
-        subtitle = (f'{which}Each flow totalled at its own shallowest depth so nesting '
-                    f'is not double counted. Mass in {unit}. '
-                    f'{len(nodes)} flows, {len(links)} transfers.')
-    return render(nodes, links, assign_columns(list(nodes), links), title, subtitle, theme)
+        title = f'{case_disp} — material flows (deterministic)'
+        subtitle = (f'{which}Single-value mode solve; each flow totalled at its shallowest depth. '
+                    f'Mass in {unit} ({len(nodes)} flows, {len(links)} transfers).')
+    return render(nodes, links, assign_columns(list(nodes), links), title,
+                  subtitle, theme, roles=roles)
 
 
 def draws_for(run, flow: str, resource: str | None, year) -> np.ndarray | None:
@@ -445,22 +463,16 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
     by resource. Where that does not hold the edge is dropped rather than
     guessed, and the subtitle says how many.
     """
-    nodes, intervals, shares = {}, {}, {}
+    nodes, intervals, node_draws = {}, {}, {}
     for flow in dict.fromkeys(list(tcs['Input_FlowID']) + list(tcs['Output_FlowID'])):
         drawn = draws_for(run, flow, element, year)
         if drawn is None or float(drawn.mean()) <= 1e-12:
             continue
+        node_draws[flow] = drawn
         nodes[flow] = float(drawn.mean())
         low, high = np.percentile(drawn, [2.5, 97.5])
         intervals[flow] = (float(low), float(high))
 
-    # AN EDGE IS ITS TARGET'S CONTENT, when nothing else feeds that target.
-    # Deriving it from the coefficient's own target key does not work: upstream
-    # of the separation the chain is carried by COMPONENT-keyed coefficients
-    # (F_collected -> F_motor moves `magnet`, not `Nd`), so an element figure
-    # built from TC keys drew only the last two steps and left every node
-    # before them stranded. The mass of Nd crossing that edge is simply the Nd
-    # in F_motor, because F_motor has one source.
     inbound = {}
     outbound = {}
     unique_edges = list(dict.fromkeys(zip(tcs['Input_FlowID'], tcs['Output_FlowID'])))
@@ -469,22 +481,20 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
             inbound.setdefault(target, []).append(source)
             outbound.setdefault(source, []).append(target)
 
-    known_links: dict[tuple[str, str], float] = {}
+    known_link_draws: dict[tuple[str, str], np.ndarray] = {}
     unresolved: list[tuple[str, str]] = []
     for (source, target) in unique_edges:
         if source not in nodes or target not in nodes:
             continue
         if len(inbound[target]) == 1:
-            drawn = draws_for(run, target, element, year)
-            known_links[(source, target)] = float(drawn.mean()) if drawn is not None else 0.0
+            known_link_draws[(source, target)] = node_draws[target]
         else:
-            # Several sources: check whether resources separate cleanly across parents.
             mine = tcs[(tcs['Input_FlowID'] == source)
                        & (tcs['Output_FlowID'] == target)]
             wanted = {str(r) for r in mine['TC_target_key'] if str(r)}
             if element is not None:
                 wanted &= {element}
-            total = 0.0
+            acc = np.zeros(run.values.shape[1], dtype=np.float64)
             has_shared = False
             for resource in sorted(wanted):
                 others = tcs[(tcs['Output_FlowID'] == target)
@@ -494,15 +504,15 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
                     break
                 drawn = draws_for(run, target, resource, year)
                 if drawn is not None:
-                    total += float(drawn.mean())
+                    acc = acc + drawn
             if has_shared:
                 unresolved.append((source, target))
             else:
-                known_links[(source, target)] = total
+                known_link_draws[(source, target)] = acc
 
-    # Exact mass-conservation closure: whenever a source node has only ONE
-    # unresolved outgoing edge left, its exact mean mass is nodes[source] minus
-    # its already-known outgoing edges (iterated to fixed point).
+    # Exact per-draw mass-conservation closure for multi-parent nodes: whenever
+    # a source or target has only ONE unresolved edge left, compute its exact
+    # per-draw flow array so its 95% halo band is also exact.
     changed = True
     while changed and unresolved:
         changed = False
@@ -511,19 +521,32 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
             open_from_src = [t for s, t in unresolved if s == source]
             open_to_tgt = [s for s, t in unresolved if t == target]
             if len(open_from_src) == 1:
-                known_out = sum(v for (s, _), v in known_links.items() if s == source)
-                known_links[(source, target)] = max(0.0, nodes[source] - known_out)
+                known_out = sum(
+                    (arr for (s, _), arr in known_link_draws.items() if s == source),
+                    np.zeros(run.values.shape[1], dtype=np.float64),
+                )
+                known_link_draws[(source, target)] = np.maximum(0.0, node_draws[source] - known_out)
                 changed = True
             elif len(open_to_tgt) == 1:
-                known_in = sum(v for (_, t), v in known_links.items() if t == target)
-                known_links[(source, target)] = max(0.0, nodes[target] - known_in)
+                known_in = sum(
+                    (arr for (_, t), arr in known_link_draws.items() if t == target),
+                    np.zeros(run.values.shape[1], dtype=np.float64),
+                )
+                known_link_draws[(source, target)] = np.maximum(0.0, node_draws[target] - known_in)
                 changed = True
             else:
                 still_open.append((source, target))
         unresolved = still_open
 
     ambiguous = len(unresolved)
-    links = [(s, t, v) for (s, t), v in known_links.items() if v > 1e-12]
+    links = []
+    link_intervals: dict[tuple[str, str], tuple[float, float]] = {}
+    for (s, t), arr in known_link_draws.items():
+        m = float(arr.mean())
+        if m > 1e-12:
+            links.append((s, t, m))
+            lo, hi = np.percentile(arr, [2.5, 97.5])
+            link_intervals[(s, t)] = (float(lo), float(hi))
     if not links:
         return None
 
@@ -535,14 +558,17 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
         which = f'{shows} — one of {of_many} in this run. '
     case_disp = plain_label(case)
     what = plain_label(element, 'material') if element else 'all materials'
-    note = (f' {ambiguous} transfer(s) not separable by resource and omitted.'
-            if ambiguous else '')
+    note = (f' {ambiguous} transfer(s) omitted.' if ambiguous else '')
     title = f'{case_disp} — {what} through the recovery system, {year}'
-    subtitle = (f'{which}Monte Carlo ({run.values.shape[1]:,} model runs). '
-                f'Ribbon width shows the expected flow; the 95% interval is shown below each node. '
-                f'Mass in {unit}. {len(nodes)} flows, {len(links)} transfers.{note}')
+    subtitle = (
+        f'{which}Monte Carlo ({run.values.shape[1]:,} model runs; mass in {unit}, '
+        f'{len(nodes)} flows, {len(links)} transfers). '
+        f'Inner band width shows the 95% lower bound (P2.5) and outer band shows '
+        f'the 95% upper bound (P97.5); expected mass and [P2.5 – P97.5] appear beside each node.{note}'
+    )
     return render(nodes, links, assign_columns(list(nodes), links), title,
-                  subtitle, theme, intervals=intervals, roles=roles)
+                  subtitle, theme, intervals=intervals, roles=roles,
+                  link_intervals=link_intervals)
 
 
 def draw(folder: str | None = None, params: Params | None = None,
@@ -584,25 +610,28 @@ def draw(folder: str | None = None, params: Params | None = None,
           f'showing {shows}' + (f' of {of_many} combinations' if of_many > 1 else ''))
     # The FOLDER, not its name: the choice a case offers (run.variants) is read from the
     # case's own tables, and a bare name cannot be opened. `folder_for` takes the name from it.
+    from src.rest import flow_roles
+    roles = flow_roles(folder)
     root = folder_for(params.figures.out_dir, folder, params.run.scenario)
+    # Keep deterministic Sankeys in `deterministic/` so Stage 04 Monte Carlo
+    # uncertainty-halo Sankeys (`total.png` + `detail/<metal>.png`) never overwrite them!
+    det_dir = os.path.join(root, 'deterministic')
     written = []
     for element in elements:
         figure = figure_for(case, edges, flows, element, unit,
-                            params.figures.theme, shows=shows, of_many=of_many)
+                            params.figures.theme, shows=shows, of_many=of_many,
+                            roles=roles)
         if figure is None:
             continue
         stem = element or 'total'
-        for path in write(figure, root, stem,
-                          params.figures.enabled(), params.figures.dpi):
+        for path in write(figure, det_dir, stem,
+                          params.figures.enabled(), params.figures.dpi,
+                          essential=True):
             print(f'  wrote {path}')
             written.append(path)
         import matplotlib.pyplot as plt
         plt.close(figure)
 
-    # ⚠️ AND CLEAR THE SANKEYS 02 USED TO DRAW AND NO LONGER DOES. Narrowing
-    # `figures.resources` leaves the dropped resources' pictures on disk, which
-    # is the same trap `figure_style.sweep` was written for. Only 02's own
-    # files are touched; 03's and the structure's are left alone.
     from src.figure_style import report_sweep
     report_sweep(root, 'flow diagrams', written)
 

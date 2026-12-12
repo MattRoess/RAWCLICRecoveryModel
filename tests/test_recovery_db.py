@@ -920,6 +920,55 @@ def test_recovery_rate_and_convergence_exact_leaf_accounting() -> None:
             run.close()
 
 
+def test_material_fate_and_halo_sankey_figures() -> None:
+    """
+    Verify both new uncertainty-aware visualisations:
+      - `figure_material_fate()` classifies recovered vs lost accurately even on
+        cases without a `processes` sheet (e.g. `data/reference/template`), draws
+        real Line2D whiskers, and preserves standard alphanumeric grade codes.
+      - `plot_flows.figure_for_draws()` renders uncertainty-halo MC Sankeys with
+        per-draw outer P97.5 bands (`alpha < 0.25`) on uncertain transfers.
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from src import plot_flows
+    from src.plot_monte_carlo import figure_material_fate
+    from src.recovery_db import humanize_name
+
+    # Alphanumeric alloy / refrigerant codes stay intact in automatic labels
+    assert humanize_name('R410A') == 'R410A'
+    assert humanize_name('S235JR') == 'S235JR'
+    assert humanize_name('CW024A') == 'CW024A'
+
+    # Case WITHOUT a `processes` sheet (`data/reference/template`)
+    run_tpl = solve_draws('data/reference/template', LAYERS, draws=200, seed=0,
+                          scenario='', years='', quiet=True)
+    try:
+        fig_fate = figure_material_fate(run_tpl, 'light', 'kg')
+        assert fig_fate is not None
+        ax = fig_fate.axes[0]
+        # 4 barh containers (sep, ret, hand, lost), each with 2 bars (Cu, Au)
+        sep_widths = [p.get_width() for p in ax.containers[0]]
+        lost_widths = [p.get_width() for p in ax.containers[3]]
+        assert all(20.0 < w < 90.0 for w in sep_widths), f'Unexpected recovered shares on template: {sep_widths}'
+        assert all(10.0 < w < 80.0 for w in lost_widths), f'Unexpected lost shares on template: {lost_widths}'
+        for s_w, l_w in zip(sep_widths, lost_widths):
+            assert abs((s_w + l_w) - 100.0) < 1e-6, f'Shares do not sum to 100%: {s_w} + {l_w}'
+        assert len(ax.lines) >= 2, 'Expected real Line2D 95% uncertainty whiskers on axes'
+        plt.close(fig_fate)
+
+        fig_sankey = plot_flows.figure_for_draws('template', run_tpl, run_tpl.tcs, None, 'kg', 'light', 2030)
+        assert fig_sankey is not None
+        # Verify translucent P97.5 uncertainty halo patches exist alongside solid P2.5 cores
+        alphas = [p.get_alpha() for p in fig_sankey.axes[0].patches if p.get_alpha() is not None]
+        assert any(a < 0.25 for a in alphas), f'Expected P97.5 halo patches (alpha < 0.25), got {set(alphas)}'
+        assert any(a >= 0.45 for a in alphas), f'Expected P2.5 core patches (alpha >= 0.45), got {set(alphas)}'
+        plt.close(fig_sankey)
+    finally:
+        run_tpl.close()
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items())
              if name.startswith('test_') and callable(value)]

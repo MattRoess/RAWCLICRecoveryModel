@@ -2574,6 +2574,209 @@ def figure_sensitivity(run, theme: str):
 
 
 # ----------------------------------------------------------------------
+#  5b. Metals-first Material Fate Partition Chart with 95% CI Whiskers
+# ----------------------------------------------------------------------
+
+def figure_material_fate(run, theme: str, unit: str, max_rows: int = 22):
+    """
+    Uncertainty-aware alternative to a single-year Sankey: horizontal 100%
+    stacked fate partition per resource (metals strictly first, non-metals last)
+    showing Separately recovered, Retained in alloy, Handed off, and Lost shares
+    with exact per-draw 95% uncertainty whiskers on circular recovery.
+    """
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    from src.recovery_db import material_priority, translate
+    from src.report import (
+        _case_local_db,
+        _leaf_rows,
+        _resolve_tc_type_map,
+        _tc_type_for_row,
+    )
+
+    keys = run.keys
+    if keys.empty or run.values.size == 0:
+        return None
+    ends = terminal_flows(run)
+    if not ends:
+        return None
+
+    has_year = 'Year' in keys.columns and (keys['Year'].fillna('').astype(str) != '').any()
+    if has_year:
+        years = sorted({str(y) for y in keys['Year'].unique() if str(y).strip()})
+        target_year = years[-1]
+        yr_mask = keys['Year'].astype(str).to_numpy() == target_year
+    else:
+        target_year = ''
+        yr_mask = np.ones(len(keys), dtype=bool)
+
+    term_mask = keys['Stock/Flow ID'].isin(ends).to_numpy() & yr_mask
+    term_df = keys.loc[term_mask].copy()
+    if term_df.empty:
+        return None
+
+    leaves = _leaf_rows(term_df)
+    if leaves.empty:
+        return None
+    layer = resource_key(leaves)
+    leaves = leaves[leaves[layer] != ''].copy()
+    if leaves.empty:
+        return None
+
+    case = getattr(run, 'case', '') or ''
+    local_db = _case_local_db(case)
+    rec_set = set(recovered_flows(run, case))
+    hand_set = set(handed_flows(run, case))
+    tc_type_map, flow_meta, wheel, rules = _resolve_tc_type_map(
+        run.tcs, case, local_db=local_db,
+    )
+
+    # Index positions back into `run.values`
+    pos_of_index = {idx: pos for pos, idx in enumerate(keys.index)}
+    leaves['__pos'] = [pos_of_index[idx] for idx in leaves.index]
+    leaves['__role'] = [
+        'recovered' if str(f) in rec_set
+        else ('handoff' if str(f) in hand_set else 'loss')
+        for f in leaves['Stock/Flow ID']
+    ]
+    leaves['__tctype'] = [
+        _tc_type_for_row(str(f), str(r), tc_type_map, flow_meta, wheel, rules)
+        if rl == 'recovered' else rl
+        for f, r, rl in zip(leaves['Stock/Flow ID'], leaves[layer], leaves['__role'])
+    ]
+
+    n_draws = run.values.shape[1]
+    records = []
+    for res, grp in leaves.groupby(layer, sort=False):
+        sep = np.zeros(n_draws, dtype=np.float64)
+        ret = np.zeros(n_draws, dtype=np.float64)
+        hand = np.zeros(n_draws, dtype=np.float64)
+        lost = np.zeros(n_draws, dtype=np.float64)
+        for role_v, tc_v, pos_v in zip(grp['__role'], grp['__tctype'], grp['__pos']):
+            arr = run.values[pos_v]
+            if role_v == 'recovered':
+                if tc_v == 'retention':
+                    ret += arr
+                else:
+                    sep += arr
+            elif role_v == 'handoff':
+                hand += arr
+            else:
+                lost += arr
+        tot = sep + ret + hand + lost
+        mean_tot = float(tot.mean())
+        if mean_tot <= 0.0:
+            continue
+        with np.errstate(invalid='ignore', divide='ignore'):
+            circ_pct = np.where(tot > 0, 100.0 * (sep + ret) / tot, np.nan)
+        ci_lo = float(np.nanpercentile(circ_pct, 2.5))
+        ci_hi = float(np.nanpercentile(circ_pct, 97.5))
+        rank, mat_grp, _ = material_priority(str(res), local_db=local_db)
+        records.append({
+            'rank': rank,
+            'group': mat_grp,
+            'resource': str(res),
+            'label': translate(str(res), local_db=local_db),
+            'sep': 100.0 * float(sep.mean()) / mean_tot,
+            'ret': 100.0 * float(ret.mean()) / mean_tot,
+            'hand': 100.0 * float(hand.mean()) / mean_tot,
+            'lost': 100.0 * float(lost.mean()) / mean_tot,
+            'ci_lo': ci_lo,
+            'ci_hi': ci_hi,
+            'total_mass': mean_tot,
+        })
+    if not records:
+        return None
+
+    # Drop floating-point dust (`< 1e-7` of max mass, e.g. 1e-13 kt `rest`) so
+    # zero-value labels never clutter the chart.
+    max_mass = max(r['total_mass'] for r in records)
+    records = [r for r in records if r['total_mass'] > 1e-7 * max_mass]
+    if not records:
+        return None
+
+    # Strictly metals first (rank asc, group asc, mass desc), capped for A4 height.
+    records.sort(key=lambda r: (r['rank'], r['group'], -r['total_mass'], r['label'].lower()))
+    trimmed = max(0, len(records) - max_rows)
+    records = records[:max_rows]
+    # Reverse so rank-1 metals sit at the TOP of the horizontal bar chart.
+    records = records[::-1]
+
+    height_px = min(680, max(360, 145 + 26 * len(records)))
+    figure, panel, colours = chart(960, height_px, theme)
+    y_pos = np.arange(len(records))
+
+    sep_vals = np.array([r['sep'] for r in records])
+    ret_vals = np.array([r['ret'] for r in records])
+    hand_vals = np.array([r['hand'] for r in records])
+    lost_vals = np.array([r['lost'] for r in records])
+
+    c_sep = PALETTE[2]      # USWDS green
+    c_ret = PALETTE[0]      # USWDS blue
+    c_hand = '#6E7781'      # Neutral slate
+    c_lost = PALETTE[3]     # USWDS red
+
+    panel.barh(y_pos, sep_vals, height=0.62, color=c_sep, alpha=0.90)
+    panel.barh(y_pos, ret_vals, left=sep_vals, height=0.62, color=c_ret, alpha=0.88)
+    panel.barh(y_pos, hand_vals, left=sep_vals + ret_vals, height=0.62, color=c_hand, alpha=0.72)
+    panel.barh(y_pos, lost_vals, left=sep_vals + ret_vals + hand_vals, height=0.62, color=c_lost, alpha=0.86)
+
+    has_whiskers = False
+    for i, r in enumerate(records):
+        if (r['ci_hi'] - r['ci_lo']) > 0.05:
+            has_whiskers = True
+            lo, hi = max(0.0, r['ci_lo']), min(100.0, r['ci_hi'])
+            panel.plot([lo, hi], [i, i], color=colours['title'],
+                       linewidth=1.4, linestyle='-', zorder=5)
+            cap = 0.16
+            panel.plot([lo, lo], [i - cap, i + cap], color=colours['title'],
+                       linewidth=1.2, linestyle='-', zorder=5)
+            panel.plot([hi, hi], [i - cap, i + cap], color=colours['title'],
+                       linewidth=1.2, linestyle='-', zorder=5)
+        panel.text(
+            102.0, i, readable(r['total_mass'], unit),
+            va='center', ha='left', fontsize=9, color=colours['node'],
+        )
+
+    panel.set_xlim(0.0, 121.0)
+    panel.set_xticks([0, 20, 40, 60, 80, 100])
+    panel.set_yticks(y_pos)
+    panel.set_yticklabels([r['label'] for r in records], fontsize=9.2, color=colours['node'])
+    panel.set_xlabel('Share of entering material mass (%)  ·  total entering mass at right',
+                     color=colours['meta'], fontsize=9.5)
+    panel.tick_params(colors=colours['meta'], labelsize=9)
+    panel.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
+    panel.grid(False, axis='y')
+
+    handles = [Patch(facecolor=c_sep, alpha=0.90, label='Separately recovered')]
+    if float(ret_vals.max()) > 1e-4:
+        handles.append(Patch(facecolor=c_ret, alpha=0.88, label='Retained in alloy'))
+    if float(hand_vals.max()) > 1e-4:
+        handles.append(Patch(facecolor=c_hand, alpha=0.72, label='Handed off'))
+    handles.append(Patch(facecolor=c_lost, alpha=0.86, label='Lost'))
+    if has_whiskers:
+        handles.append(Line2D([0], [0], color=colours['title'], linewidth=1.4,
+                              linestyle='-', label='95% circular recovery CI'))
+
+    yr_txt = f' ({target_year})' if target_year else ''
+    trim_txt = f' — top {len(records)} of {len(records) + trimmed}' if trimmed else ''
+    bottom = max(0.16, 94.0 / height_px)
+    figure.legend(handles=handles, loc='lower center', ncol=min(5, len(handles)),
+                  frameon=False, fontsize=9.2, bbox_to_anchor=(0.54, 0.015))
+    header(
+        figure,
+        f'Material fate by resource{yr_txt}{trim_txt}',
+        colours,
+        'Metals and alloys ordered first; bars show expected fate shares summing to 100% '
+        'with 95% uncertainty whiskers on circular recovery. Total entering mass is shown at right.',
+        bottom_pad=bottom,
+    )
+    figure.subplots_adjust(bottom=bottom + 0.01)
+    return figure
+
+
+# ----------------------------------------------------------------------
 
 def draw_all(run, deterministic: pd.DataFrame | None, out_dir: str, formats,
              dpi: int, theme: str, unit: str = 'Mg', case: str = '',
@@ -2601,6 +2804,8 @@ def draw_all(run, deterministic: pd.DataFrame | None, out_dir: str, formats,
          lambda: figure_over_time(run, deterministic, theme, unit, resources)),
         ('recovery_rate',
          lambda: figure_recovery_rate(run, deterministic, theme, unit)),
+        ('material_fate',
+         lambda: figure_material_fate(run, theme, unit)),
 
         ('fate', lambda: figure_fate(run, theme, unit, resources)),
         ('pdf_all',

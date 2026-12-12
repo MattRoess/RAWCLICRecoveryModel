@@ -161,7 +161,7 @@ Place private rows in `data/raw/database_local/` (`studies.csv`, `translations.c
 | **00** | `00_parameters.py` | Reads your choices from `params.xlsx`, checks every setting & upstream path, lists available studies, and refreshes `params.xlsx` & `documentation/PARAMETER_REFERENCE.md`. | `params.xlsx`, `documentation/PARAMETER_REFERENCE.md` |
 | **01** | `01_database_and_translations.py` | Syncs `data/database/` (+ `data/raw/database_local/` for private cases), updates colour-coded `recovery_database.xlsx`, and inspects active `case.xlsx` workbooks for blank TCs. Pass `--fill` (and optionally `--metal-wheel-zeros`) to auto-fill blanks from the common DB. | `data/database/*`, optional `data/raw/database_local/*` |
 | **02** | `02_check_inputs.py` | Audits composition closure, TC sum-to-one, layer consistency, duplicates, `tc_type`, and UNEP Metal Wheel thermodynamic rules (`WARNING [MW]`). **Stops before running if any error exists.** | Terminal diagnostic report (writes no files) |
-| **03** | `03_run_model.py` | Solves the deterministic model across all selected years and draws the flowsheet schema (`structure.png`, `structure_coefficients.png`) and deterministic Sankeys (`total.png`, `detail/<resource>.png`). | `<case>/output_data/results*.csv`, `figures/<case>/` |
+| **03** | `03_run_model.py` | Solves the deterministic model across all selected years and draws the flowsheet schema (`structure.png`, `structure_coefficients.png`) plus deterministic Sankeys preserved in `deterministic/` (`total.png` and `<resource>.png`). | `<case>/output_data/results*.csv`, `figures/<case>/deterministic/` |
 | **04** | `04_run_monte_carlo.py` | Runs `PCG64DXSM` Monte Carlo with exact per-group rejection conditioning (`0%` duplicates; pass `--draws=10000` for quick runs), computes MCSE (`mean`, `P2.5`, `P50`, `P97.5`), split-half `W1 / IQR`, and 6-metric GSA; writes `recovery_results.xlsx` and all publication figures. | `<case>/output_data/recovery_results.xlsx`, `monte_carlo_summary.csv`, `figures/<case>/` |
 | **05** | `05_combine_cases.py` | *(Optional, multi-stream studies)* Adds multiple case folders **per draw** (preserving paired fleet/scenario worlds) for each canonical metal group defined in `materials.csv` + `studies.csv`. | `figures/combined/` |
 | **99** | `99_check_all.py` | Runs all automated code verification suites (`--code`: 9 suites) and/or end-to-end mass balance on your active case. | Pass/fail verification summary |
@@ -201,11 +201,15 @@ Place private rows in `data/raw/database_local/` (`studies.csv`, `translations.c
 ### 5.2 Key Figures (`figures/<case>/`, `FigureTests v0.11.0` Verified — 0 Faults)
 - **Top-level essential figures:**
   - `structure.png` & `structure_coefficients.png` — Flowsheet diagram (blue inflows/intermediates, green recovery, red losses) and full TC table.
-  - `total.png` — Mass-balanced Monte Carlo Sankey with 95% intervals and exact mass-conservation closure on multi-parent nodes.
-  - `over_time.png` & `recovery_rate.png` — Multi-year recovered mass and recovery rate trajectories with 95% intervals.
+  - `total.png` — **Uncertainty-Halo Monte Carlo Sankey** (Lupton & Allwood style): the inner ribbon shows the 95% lower bound (`P2.5`) and the outer halo shows the 95% upper bound (`P97.5`), with exact per-draw mass-conservation closure on multi-parent nodes; deterministic flows stay crisp with zero halo.
+  - `material_fate.png` — **Uncertainty-aware Material Fate chart** (metals and alloys ordered strictly first, non-metals last): 100%-stacked horizontal fate bars (`Separately recovered`, `Retained in alloy`, `Handed off`, `Lost`) with exact per-draw 95% circular-recovery whiskers and total entering mass at right.
+  - `over_time.png` & `recovery_rate.png` — Multi-year recovered mass and exact leaf recovery-rate trajectories with 95% intervals.
   - `pdf_all.png` — Full probability density histograms (share of runs) with median, 95% bounds, and deterministic single-value estimate.
   - `account_<resource>.png`, `losses_<resource>.png`, `fleet_<resource>.png` — Complete per-resource lifecycle account (when upstream inflow/outflow arrays are available).
-- **`detail/` diagnostic figures:**
+- **`deterministic/` folder (Stage `03` single-value Sankeys, preserved beside Monte Carlo):**
+  - `deterministic/total.png` & `deterministic/<resource>.png` — Single-value mode-solve Sankeys (overall and per tracked material), never overwritten when Stage `04` writes the Monte Carlo Sankeys.
+- **`detail/` diagnostic & per-resource MC figures:**
+  - `detail/<resource>.png` — Per-metal Uncertainty-Halo Monte Carlo Sankey showing how uncertainty compounds stage by stage.
   - `convergence.png` — Running median & 95% bounds vs number of draws, annotated with `MCSE(median)` and split-half `W1 / IQR`.
   - `sensitivity.png` — Two-panel GSA figure: directional PRCC (left) + Shapley variance share, Rank-Sobol `S1`, and Borgonovo `W1` (right).
   - `spread.png` & `mode_vs_mean.png` — Log-scale uncertainty spread across all terminal flows and Jensen/skewness shift between deterministic mode and Monte Carlo expectation.

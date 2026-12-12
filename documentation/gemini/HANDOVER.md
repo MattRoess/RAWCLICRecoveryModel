@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-12 16:00 CET  
+**Last updated:** 2026-12-12 16:55 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -88,14 +88,15 @@
   - Added `--draws=N` CLI flag to `04_run_monte_carlo.py`. **Agent draw cap (Matthias's directive):** agent verification runs stay `<= 10,000` draws; `200,000`-draw production runs are run by Matthias.
 - **Comprehensive PDF + Markdown User Guide (`documentation/USER_GUIDE.md` + `documentation/USER_GUIDE.pdf`):**
   - Generated 10-page Luciole A4 publication PDF (`XeLaTeX`, USWDS Grade 60 styling, TikZ pipeline diagram, exact colour-coded TC provenance table matching `recovery_database.xlsx`, 0 errors / 0 warnings / 0 overfull hboxes) alongside `documentation/USER_GUIDE.md`.
-- **Figure & plotting bug fixes (`src/plot_monte_carlo.py`, `src/plot_structure.py`, `src/plot_flows.py`):**
-  - Fixed multi-depth double/triple-counting bug on `recovery_rate.png`'s `'All tracked materials'` denominator & numerator using exact `_leaf_rows()`.
-  - Fixed `convergence.png` to select the largest uncertain recovered flow instead of a deterministic zero-variance handoff flow.
-  - Fixed `mode_vs_mean.png` proportional label offsets + `readable()` unit formatting (eliminating negative-bar y-axis collisions and `0.0 vs 0.0` rounding).
-  - Fixed `sensitivity.png` 2-line deduplicated labels + `subplots_adjust(bottom=0.17)`, `structure_coefficients.png` 2-column wrapped layout, `over_time.png`/`recovery_rate.png` plain-English legend labels + plain-number log ticks, and `plot_flows.py` descender-aware optical centering.
+- **Figure & plotting upgrades (`src/plot_monte_carlo.py`, `src/plot_structure.py`, `src/plot_flows.py`, `src/figure_style.py`, `src/recovery_db.py`):**
+  - **Separate deterministic vs. MC Sankeys (`src/plot_flows.py::draw()`):** Stage `03_run_model.py` now writes deterministic Sankeys into `figures/<case>/deterministic/total.png` and `deterministic/<resource>.png` so Stage `04_run_monte_carlo.py` never overwrites them.
+  - **Uncertainty-Halo MC Sankeys (`src/plot_flows.py::figure_for_draws()` & `render()`):** Lupton & Allwood style — inner ribbon shows the 95% lower bound (`P2.5`) and outer halo shows the 95% upper bound (`P97.5`) computed per draw (including exact per-draw mass-conservation closure on multi-parent nodes), while deterministic flows remain crisp with zero halo.
+  - **Metals-first `material_fate.png` (`src/plot_monte_carlo.py::figure_material_fate()`, top-level `ESSENTIAL`):** Horizontal 100%-stacked fate partition per resource (metals strictly first, non-metals last) showing `Separately recovered`, `Retained in alloy`, `Handed off`, and `Lost` shares with exact per-draw 95% circular-recovery uncertainty whiskers and total entering mass at right.
+  - Preserved alphanumeric grade/refrigerant codes (`R410A`, `S235JR`, `CW024A`) verbatim in `humanize_name()`; fixed multi-depth leaf accounting on `recovery_rate.png`, uncertain-flow selection on `convergence.png`, proportional offsets + `readable()` on `mode_vs_mean.png`, 2-line deduplicated labels on `sensitivity.png`, 2-column wrapped table on `structure_coefficients.png`, plain-number log ticks, and descender-aware optical centering on Sankeys.
+  - **`../FigureTests` v0.11.0 full verification:** **0 faults across 103 audited figures** (`25` `template`, `27` `multiyear`, `51` local simplified heat-pump case), plus visual inspection of saved PNGs (`material_fate.png`, `total.png`, `detail/<metal>.png`, `deterministic/total.png`).
 
 ### Full Code Test Verification
-- `99_check_all.py --code`: **9 of 9 test suites passed (186/186 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (12/12, incl. `params.xlsx` round-trip, 6-origin colour-coded provenance, EN metal rules, and leaf-row recovery-rate & convergence checks), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
+- `99_check_all.py --code`: **9 of 9 test suites passed (187/187 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (13/13, incl. `params.xlsx` round-trip, 6-origin colour-coded provenance, EN metal rules, leaf-row recovery-rate & convergence checks, and `material_fate` + uncertainty-halo MC Sankey checks), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
 
 ---
 
