@@ -77,23 +77,21 @@ Every product's `case.xlsx` uses one uniform column order:
 3. **L3 (`role`):** `(process_id, target_layer, target_key, output_role, period, variant)`
 
 ```bash
-# 1. Build/sync the public common database from studies.csv + read-only ../RAWCLICMaterials/
-./.venv/bin/python tools/build_recovery_db.py
+# 1. Validate settings and regenerate params.xlsx
+./.venv/bin/python 00_parameters.py
 
-# 2. Build a private gitignored local overlay for unpublished cases
-./.venv/bin/python tools/build_recovery_db.py --local-out=data/raw/database_local data/raw/heat_pump_simplified
+# 2. Sync the 7-table public common DB (+ gitignored private overlay for private cases)
+./.venv/bin/python 01_database_and_translations.py
+./.venv/bin/python 01_database_and_translations.py --fill --metal-wheel-zeros data/<case>
 
 # 3. Generate/merge a standardized skeleton (with tc_type, Metal Wheel checks, reachability pruning, and DB fill)
 ./.venv/bin/python tools/make_skeleton.py --improved --reachable --with-tc-type --metal-wheel --fill-from-db data/<case>
 
-# 4. Fill blank TCs in an existing case workbook from public DB (+ optional local overlay & Metal Wheel Ring-4 zeros)
-./.venv/bin/python tools/fill_case_from_db.py --dry-run --metal-wheel-zeros data/<case>
-./.venv/bin/python tools/fill_case_from_db.py --local-db=data/raw/database_local --metal-wheel-zeros data/<case>
-
-# 5. Validate, solve, and run Monte Carlo + GSA + FigureTests-compliant plots on any case folder
-./.venv/bin/python stages/01_check_inputs.py data/<case>
-./.venv/bin/python stages/02_run_model.py data/<case>
-./.venv/bin/python stages/03_run_monte_carlo.py data/<case>
+# 4. Validate, solve, and run Monte Carlo + GSA + FigureTests-compliant plots on any case folder
+./.venv/bin/python 02_check_inputs.py data/<case>
+./.venv/bin/python 03_run_model.py data/<case>
+./.venv/bin/python 04_run_monte_carlo.py data/<case>
+./.venv/bin/python 05_combine_cases.py   # optional multi-stream combination
 ```
 
 ## 6. Current Public Harvest Snapshot (`2026-12-12`)

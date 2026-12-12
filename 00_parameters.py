@@ -38,25 +38,15 @@ import sys
 
 
 from src.params_io import PARAMS_FILE, reference, save
-from src.params_schema import ParameterError, current, data_status, flatten
+from src.params_schema import ParameterError, STUDIES, current, data_status, flatten
 
 REFERENCE_FILE = os.path.join('documentation', 'PARAMETER_REFERENCE.md')
 
 
 def main(argv=None) -> int:
     """
-    Validate the settings, print them, and regenerate the register.
-
-    NO ARGUMENTS, AND NOT BY OVERSIGHT. This project is run by pressing Run;
-    a switch that only exists on a command line is a switch the person running
-    this never sees.
-
-    WHAT `--check` USED TO DO IS NOW ALWAYS DONE. It validated, printed the
-    values in force and said whether the upstream draws were there, and wrote
-    nothing. All of that is worth seeing on every run -- the settings are the
-    thing this file exists to report -- so it is printed first and the register
-    is written afterwards. Writing it is harmless: both outputs are generated
-    and nothing reads them.
+    Validate the settings, print them, list available table-driven studies,
+    and regenerate `params.xlsx` and `documentation/PARAMETER_REFERENCE.md`.
     """
     try:
         params = current()
@@ -69,9 +59,12 @@ def main(argv=None) -> int:
     print('src/params_schema.py is valid. Values in force:')
     for _, _, key, value in rows:
         print(f'  {key:<28} {value}')
-    # A path that does not exist is not a settings error -- the deterministic
-    # stages never open it -- but it is the single thing most worth knowing
-    # before starting a Monte Carlo run, so this says so plainly.
+
+    print('\nAvailable studies (from data/database/studies.csv + optional local overlay):')
+    for name in sorted(STUDIES):
+        marker = '  <-- active' if name == params.run.study else ''
+        print(f'  {name:<24} {STUDIES[name].get("run.data_folder", "")}{marker}')
+
     print(f'\nUpstream draws\n  {data_status(params)}\n')
 
     save(params, PARAMS_FILE)
@@ -81,6 +74,9 @@ def main(argv=None) -> int:
     with open(REFERENCE_FILE, 'w') as handle:
         handle.write(reference(params))
     print(f'{REFERENCE_FILE}: regenerated')
+    print('\nRun order: 00_parameters -> 01_database_and_translations -> '
+          '02_check_inputs -> 03_run_model -> 04_run_monte_carlo -> '
+          '05_combine_cases (optional) -> 99_check_all')
     return 0
 
 

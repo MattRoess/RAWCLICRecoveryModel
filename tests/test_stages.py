@@ -126,8 +126,7 @@ def test_no_module_reads_a_name_that_does_not_exist() -> None:
     `run(...)` exists -- so the check above passed for weeks while the tool died on
     its first line with a NameError, and five documents told people to run it.
     """
-    paths = sorted(STAGES + glob.glob(os.path.join(ROOT, 'stages', '*.py'))
-                   + glob.glob(os.path.join(ROOT, 'src', '*.py')))
+    paths = sorted(STAGES + glob.glob(os.path.join(ROOT, 'src', '*.py')))
     faults = []
     for path in paths:
         tree = ast.parse(open(path, encoding='utf-8').read(), filename=path)
@@ -215,7 +214,7 @@ def test_the_monte_carlo_stage_closes_its_run_even_when_it_stops() -> None:
     The behaviour itself is `test_monte_carlo.py`'s, in
     `test_a_run_that_stops_midway_leaves_no_file_behind`.
     """
-    path = os.path.join(ROOT, 'stages', '03_run_monte_carlo.py')
+    path = os.path.join(ROOT, '04_run_monte_carlo.py')
     tree = ast.parse(open(path, encoding='utf-8').read(), filename=path)
     run_case = next(node for node in ast.walk(tree)
                     if isinstance(node, ast.FunctionDef) and node.name == 'run_case')

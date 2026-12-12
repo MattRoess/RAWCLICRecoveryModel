@@ -1,141 +1,76 @@
-# Recovery model — BEV electronics
+# `RAWCLICRecoveryModel` — General Time-Resolved Material Recovery Model
 
-Computes what is recovered from end-of-life vehicle electronics, with full
-uncertainty. Inflow and composition come straight from the upstream
-stock-and-flow model; transfer coefficients are the part you write.
+**Copyright notice:** Copyright © 2026 Empa, Matthias Roesslein  
 
-## Running it
+A unified, product-agnostic, time-resolved hierarchical Material Flow Analysis (MFA) recovery model with full Monte Carlo uncertainty propagation (`PCG64DXSM`, exact rejection conditioning), UNEP (2013) Metal Wheel thermodynamics validation, 6-metric Global Sensitivity Analysis (GSA), and `FigureTests v0.11.0`-compliant figures.
+
+Start here for full instructions, input requirements, and extension paths: **[documentation/USER_GUIDE.md](documentation/USER_GUIDE.md)**  
+Database & Metal Wheel architecture: **[documentation/DESIGN_recovery_database.md](documentation/DESIGN_recovery_database.md)**
+
+---
+
+## Sequential Pipeline (`00` → `05`, plus `99`)
+
+There are **no product-specific scripts**. Every study is defined as a row in `data/database/studies.csv` (or gitignored `data/raw/database_local/studies.csv` for unpublished datasets), with display labels in `translations.csv`. Select your active study via `run.study` (or `run.data_folder`) in `src/params_schema.py`, then press Run in order:
+
+| Stage | Script | Purpose |
+|---|---|---|
+| **00** | `00_parameters.py` | Validate settings, list studies from `studies.csv`, check upstream draw paths, regenerate `params.xlsx` & `documentation/PARAMETER_REFERENCE.md`. |
+| **01** | `01_database_and_translations.py` | Sync the 7-table common database (`data/database/` + optional gitignored `data/raw/database_local/`) and inspect/fill blank TCs in active `case.xlsx` workbooks (`--fill`, `--metal-wheel-zeros`). |
+| **02** | `02_check_inputs.py` | Validate composition closure, TC sum-to-one, layer structure, duplicates, `tc_type`, and UNEP Metal Wheel rules (`WARNING [MW]`). |
+| **03** | `03_run_model.py` | Run deterministic solve and generate flowsheet schema (`structure.png`, `structure_coefficients.png`) and Sankey diagrams. |
+| **04** | `04_run_monte_carlo.py` | Run Monte Carlo (`200,000` draws), compute MCSE, split-half `W1 / IQR`, and 6-metric GSA; write 10-sheet `recovery_results.xlsx` (including `Material fate` and `Sensitivity (GSA)`) and all publication figures. |
+| **05** | `05_combine_cases.py` | *(Optional)* Combine multi-stream studies per draw across canonical metal groups defined in `materials.csv` and `studies.csv`. |
+| **99** | `99_check_all.py` | Run the full verification suite (`--code`: 9 suites, 183 tests; or omit `--code` to also verify the active case end-to-end). |
 
 ```bash
-./.venv/bin/python 99_check_all.py          # the code AND your case
-./.venv/bin/python 99_check_all.py --code   # the code only
+./.venv/bin/python 99_check_all.py --code   # verify code & statistical V&V suites (9/9)
+./.venv/bin/python 99_check_all.py          # verify code AND run active case pipeline
 ```
 
-Two separate questions, answered separately:
+---
 
-- **The code** — the six test suites. They run entirely against the fixed
-  fixtures in `data/reference/`, so **nothing you do to your coefficient
-  table can make them fail.** Use `--code` while a coefficient table is half-written.
-- **Your case** — the pipeline and mass balance on your data. A failure there
-  names your table, not the model.
+## Two Supported Input Tiers (Any Stock-and-Flow Output Over Time)
 
-Neither asserts any particular coefficient value: mass balance holds for any
-well-formed table, because it is a property of the coefficients summing to 1,
-not of what they sum from. Change every number in the `TCs` sheet and every check
-here is still meaningful.
+1. **Simple Local Tier (`inputs.csv` + `composition.csv` + `case.xlsx`):** Drop time-series outflows and 4-layer nested composition CSVs alongside a standardized `case.xlsx` (`processes`, `TCs`, optional `TCs_improved` for time ramping).
+2. **Full Upstream Tier (`.npy` Stock-and-Flow Draws):** Read paired `(n_years, n_draws)` NumPy arrays directly in memory from any upstream Stock-and-Flow export (`RAWCLICStockAndFlow`, `RAWCLICHeatPumpComposition`, etc.) configured via the `source` sheet in `case.xlsx` — no intermediate CSV export needed.
 
-The individual stages, in order:
+> **Confidentiality:** Keep unpublished datasets strictly inside gitignored `data/raw/<case>/` and private overlays inside `data/raw/database_local/`. Public database builds explicitly refuse private paths.
 
-| | |
-|---|---|
-| `00_parameters.py` | Regenerate `params.xlsx` from the settings. `--check` prints them. |
-| `stages/01_check_inputs.py` | Validate the tables and report what they total to. |
-| `stages/02_run_model.py` | Solve, and draw the Sankeys and the structure diagram. |
-| `stages/03_run_monte_carlo.py` | Solve over many draws; write the summary, the workbook and the MC figures. |
-
-`tools/make_skeleton.py` is **not** a stage. It writes the TC rows that need a
-number, from the `processes` table, and is run when the network changes — not on
-every run.
-
-## Not specific to vehicles
-
-The item being modelled is data, not code. `data.product`,
-`data.inflow_flow_id`, `data.groups`, `data.material_suffix` and
-`data.group_marker` are settings, so a different recovery item — a panel, a
-battery, anything upstream exports in the `<child>__<parent>.npy` layout — is a
-settings change.
-
-`tests/test_generality.py` proves it rather than asserting it: it builds a
-photovoltaic-panel dataset sharing no name with the vehicle case, and puts it
-through the same code — read, derive `rest`, solve, close mass balance, run the
-Monte Carlo. If someone re-specialises the code, that suite fails.
-
-Any interpreter works — each script re-executes itself under `.venv`.
-
-## Where the numbers come from
-
-**There is no import step.** The inflow and composition are read from the
-upstream draws in memory, on every run, and nothing is written in between:
-
-```
-RAWCLICStockAndFlow/data/processed/element_draws/<scenario>/<flow>/*.npy
-        |   read directly, per src/upstream.py
-        v
-    the model
-```
-
-A case folder therefore holds only what a person writes:
-
-```
-data/bev_electronics/input_data/
-    case.xlsx
-        processes    the flow network -- seven lines
-        TCs          the transfer coefficients
-```
-
-The upstream stage only exports the years named in its own settings
-(`materials.bev_electronics_element_draws_years`). Within those, `run.years`
-selects: blank for all, `'2040'`, `'2030-2050'`, or `'2030-2050,5'`.
-
-## Settings
-
-Everything is in **`src/params_schema.py`**, each value with a comment saying
-what it does. Edit there, then run `00_parameters.py`. `params.xlsx` and
-`documentation/PARAMETER_REFERENCE.md` are reports — editing them changes
-nothing.
-
-The ones that change most: `data_folder`, `years`, `data.groups`
-(which electronics domains to include), `data.draws`, `working_unit`.
-
-## Growing the case one component at a time
-
-`tools/make_skeleton.py` **merges**: values already filled in are kept, rows for
-new resources are added blank, rows whose resource no longer exists are dropped.
-So the intended way to work is:
-
-```python
-groups = ('Wiring',)              # one domain, eight rows
-groups = ('Wiring', 'Motors')     # re-run the skeleton, fill the new rows
-groups = ()                       # all of them
-```
-
-## Layout
-
-```
-00..04, 99      the stages, in the order you run them
-src/            the model
-tests/          six suites, 106 checks
-tools/          make_skeleton.py, make_carcomposition_tcs.py (the TC tables),
-                compare_engines.py, plot_structure.py, compare_sum_rules.py,
-                tc_worklist.py, filling_sheet.py
-data/    bev_electronics (the real case)
-                (every row measured, for testing), reference/ (fixtures)
-documentation/  start at documentation/README.md
-```
-
-## Two things that are easy to misread
-
-**Rows are nested.** A row at element depth is *part of* its material row, not
-an addition to it, so summing the `Value` column counts the same mass up to four
-times. Any aggregate must pick one depth first.
-
-**Most of the mass is unspecified.** On the real data, 71% of the motors is not
-in any tracked element. `src/rest.py` derives a `rest` child for it and treats
-it as unrecovered, which makes every recovery figure a **lower bound**.
+---
 
 ## Setup
 
-No conda. See [documentation/SETUP.md](documentation/SETUP.md).
+No conda required. See [documentation/SETUP.md](documentation/SETUP.md) and [documentation/USER_GUIDE.md](documentation/USER_GUIDE.md).
 
 ```bash
 python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt
 ```
 
+Any interpreter works — each numbered script automatically re-executes inside `.venv` with the repository root as its working directory (macOS and Windows).
+
+---
+
+## Layout
+
+```text
+00..05, 99      Sequential generic pipeline stages (press Run in order)
+data/database/  7-table common database + Metal Wheel + translations + studies (CSV + Excel)
+data/           Public case folders & reference fixtures (data/raw/ is gitignored)
+src/            Core engines, Monte Carlo, sensitivity (GSA), Metal Wheel DB, reporting & plotting
+tools/          Case skeleton generator, DB builder/filler, and diagnostic utilities
+tests/          9 automated test suites (183 checks, incl. full-distribution statistical V&V)
+fonts/Luciole/  Bundled CC BY 4.0 Luciole fonts for FigureTests v0.11.0 compliance
+documentation/  Start at documentation/USER_GUIDE.md and documentation/DESIGN_recovery_database.md
+```
+
+---
+
 ## Licence
 
-All code, pipeline stages (`00`–`05`, `99`, `stages/`), Monte Carlo and sampling modules,
-validation and mass-balance modules, common process/material/TC database and tools (`src/recovery_db.py`,
-`data/database/`, `tools/`), test suites (`tests/`), case workbooks, and documentation written for
+All code, pipeline stages (`00`–`05`, `99`), Monte Carlo, sampling, and GSA modules,
+validation and mass-balance modules, common process/material/Metal-Wheel/TC database and tools (`src/recovery_db.py`,
+`src/sensitivity.py`, `data/database/`, `tools/`), test suites (`tests/`), case workbooks, and documentation written for
 this repository are the original work of **Empa, Matthias Roesslein** (`Copyright © 2026 Empa,
 Matthias Roesslein`) and are licensed under
 [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)
@@ -155,5 +90,6 @@ link to the licence and say if you changed anything. The full text is in [LICENS
   `documentation/DEFECTS.md`. Upstream methodology paper: de Vries, H., Perello-y-Bestard, A.,
   Yamamoto, T., Istrate, R., Barbarossa, V., & Mogollón, J. M. (2026),
   https://doi.org/10.5281/zenodo.23342083 (CC BY 4.0).
+- `fonts/Luciole/` carries the **CC BY 4.0** licence (see `fonts/Luciole/LICENSE.txt`).
 - `doc/User guide.docx` (Harmjan de Vries) and the journal article in `documentation/BatteryStudy/`
   stay under the terms of their respective rights holders.

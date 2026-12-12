@@ -148,9 +148,18 @@ class RunParams:
     #  Nothing else changes when you switch: each case carries its own data
     #  and its own coefficients in its own folder.
     # ******************************************************************
+    # Named study from `data/database/studies.csv` (or gitignored
+    # `data/raw/database_local/studies.csv`), e.g. 'electronics',
+    # 'tractionmotors', 'batteries', or any custom study row added there.
+    # Leave blank to run `data_folder` directly. Adding a new product or
+    # Stock-and-Flow model requires only a row in `studies.csv` and display
+    # labels in `translations.csv` -- never a new Python script.
+    # SAFE TO CHANGE: yes.
+    study: str = ''
+
     # One case folder holding an `input_data/`, written from the project root,
     # or several separated by semicolons. Default comes from `data/database/studies.csv`.
-    # SAFE TO CHANGE: yes -- or pass case folder(s) directly to stages 01-03.
+    # SAFE TO CHANGE: yes -- or pass case folder(s) directly to 02-04.
     data_folder: str = field(default_factory=_default_data_folder)
 
     # WHICH SCENARIO TO RUN.  Blank runs every scenario the case declares.
@@ -286,8 +295,8 @@ class DataParams:
 
     Running the other one is then naming it, with nothing here touched:
 
-        ./.venv/bin/python stages/02_run_model.py data/carcomposition_mockup
-        ./.venv/bin/python stages/03_run_monte_carlo.py data/bev_electronics_wiring
+        ./.venv/bin/python 03_run_model.py data/carcomposition_mockup
+        ./.venv/bin/python 04_run_monte_carlo.py data/bev_electronics_wiring
 
     The values here are what a case gets if it says nothing. Keeping them is
     what lets an older case with no source.csv keep working; relying on them
@@ -654,24 +663,11 @@ class Params:
 # figures. Switching between them meant editing this file, every time, which is
 # four edits to answer one question and the wrong edit to make in a hurry.
 #
-# A study is now named, once, here, and chosen by pressing Run on its wrapper:
-#
-#     02_electronics.py      -> STUDIES['electronics']
-#     03_tractionmotors.py   -> STUDIES['tractionmotors']
-#     04_batteries.py        -> STUDIES['batteries']
-#
-# The wrapper sets `RECOVERY_STUDY` and runs 01, 02 and 03. `current()` reads
-# it, so EVERY stage honours it however it imported `current` -- which matters,
-# because they import the name directly and patching this module would not
-# reach them.
-#
-# This does not reintroduce a command-line switch (02_run_model.main says why
-# there is none). A switch nobody sees is the problem; a file you press Run on
-# is as visible as the setting it replaces, and it says in one place what the
-# whole study is.
-#
-# The numbering follows the UPSTREAM stage that feeds each study: 04_02 exports
-# the electronics, 04_03 the traction motors, 04_04 the batteries.
+# A study is defined once as a row in `data/database/studies.csv` (or in the
+# gitignored private overlay `data/raw/database_local/studies.csv`) and selected
+# either via `run.study` above or via the `RECOVERY_STUDY` environment variable.
+# Every stage (00 -> 01 -> 02 -> 03 -> 04 -> 05) honours it identically, with
+# zero product-specific Python scripts.
 STUDY_VARIABLE = 'RECOVERY_STUDY'
 
 # Loaded dynamically from `data/database/studies.csv` (and optional gitignored
@@ -681,7 +677,7 @@ STUDIES: dict[str, dict] = _load_studies()
 
 
 class StudyError(ValueError):
-    """Raised when a study is named that this file does not define."""
+    """Raised when a study is named that `studies.csv` does not define."""
 
 
 def apply_study(params: Params, name: str) -> Params:
@@ -692,11 +688,14 @@ def apply_study(params: Params, name: str) -> Params:
     study that silently does not take effect, which is the failure this whole
     mechanism exists to remove.
     """
-    if name not in STUDIES:
+    available = dict(STUDIES)
+    if name not in available:
+        available.update(_load_studies())
+    if name not in available:
         raise StudyError(
-            f'{name!r} is not a study. This file defines '
-            f'{", ".join(sorted(STUDIES))}.')
-    for key, value in STUDIES[name].items():
+            f'{name!r} is not a study. studies.csv defines '
+            f'{", ".join(sorted(available))}.')
+    for key, value in available[name].items():
         section_name, _, field_name = key.partition('.')
         section = getattr(params, section_name, None)
         if section is None or not hasattr(section, field_name):
@@ -704,19 +703,21 @@ def apply_study(params: Params, name: str) -> Params:
                 f"study {name!r} sets {key!r}, which is not a setting. "
                 f"Nothing would read it.")
         setattr(section, field_name, value)
+    params.run.study = name
     return params
 
 
 def current() -> Params:
     """
-    The settings above, checked -- with a study applied if one was named.
+    The settings above, checked -- with a study applied if one was named via
+    `RECOVERY_STUDY` or `run.study`.
 
     Every stage calls this rather than building Params itself, so a mistaken
     edit is reported once and clearly at the start of a run, naming the setting
     and what it should have been.
     """
     params = Params()
-    chosen = os.environ.get(STUDY_VARIABLE, '').strip()
+    chosen = os.environ.get(STUDY_VARIABLE, '').strip() or params.run.study.strip()
     if chosen:
         params = apply_study(params, chosen)
     issues = params.validate()

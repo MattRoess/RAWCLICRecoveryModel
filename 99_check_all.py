@@ -89,9 +89,9 @@ def suites() -> list[tuple[str, bool, str]]:
 
 def pipeline(params) -> list[tuple[str, bool, str]]:
     """The stages, run on the real case exactly as a person would run them."""
-    stages = [(os.path.join('stages', '01_check_inputs.py'), ()),
-              (os.path.join('stages', '02_run_model.py'), ('--quiet',)),
-              (os.path.join('stages', '03_run_monte_carlo.py'), ())]
+    stages = [('02_check_inputs.py', ()),
+              ('03_run_model.py', ('--quiet',)),
+              ('04_run_monte_carlo.py', ())]
     out = []
     for script, args in stages:
         ok, tail = run(script, script, *args)

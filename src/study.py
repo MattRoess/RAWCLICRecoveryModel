@@ -48,9 +48,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # any more -- these live in `stages/` and the three `run_*.py` files in the
 # project root are the way in.
 STAGES = (
-    ('stages/01_check_inputs.py', 'Checking the inputs', ()),
-    ('stages/02_run_model.py', 'The deterministic answer, and the diagrams', ()),
-    ('stages/03_run_monte_carlo.py',
+    ('02_check_inputs.py', 'Checking the inputs', ()),
+    ('03_run_model.py', 'The deterministic answer, and the diagrams', ()),
+    ('04_run_monte_carlo.py',
      'The Monte Carlo, the workbook and the figures', ()),
 )
 

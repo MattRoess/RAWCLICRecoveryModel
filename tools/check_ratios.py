@@ -82,7 +82,7 @@ def model_ratio(case: str, scenario: str) -> pd.DataFrame:
                         'recovery_results.xlsx') if scenario else \
         os.path.join(case, 'output_data', 'recovery_results.xlsx')
     if not os.path.exists(path):
-        raise SystemExit(f'{path} is not there. Run 03_tractionmotors.py.')
+        raise SystemExit(f'{path} is not there. Set run.study="tractionmotors" and run 04_run_monte_carlo.py.')
 
     layers = ['Layer 1', 'Layer 2', 'Layer 3', 'Layer 4']
     rows = pd.read_excel(path, sheet_name='Distribution').fillna('')

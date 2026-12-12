@@ -59,8 +59,20 @@
   - **`../FigureTests` v0.11.0 audit result:** dropped from **824 faults** (17 template figures) to **0 faults across 50 audited figures** (24 single-year `template` + 26 multi-year figures).
   - Visually inspected saved PNGs (`structure.png`, `structure_coefficients.png`, `total.png`, `pdf_all.png`, `sensitivity.png`, `convergence.png`, `spread.png`, `mode_vs_mean.png`, `over_time.png`, `recovery_rate.png`).
 
+### Unified `00` → `05` (+ `99`) Root Pipeline & Comprehensive User Guide (`2026-12-12`)
+- Removed product-specific root scripts (`02_electronics.py`, `03_tractionmotors.py`, `04_batteries.py`) and retired `stages/`.
+- Promoted all generic stages to the repository root in strict sequential order:
+  - `00_parameters.py` (with new `run.study` table selector in `src/params_schema.py` loaded from `studies.csv` + optional `data/raw/database_local/studies.csv`)
+  - `01_database_and_translations.py` (syncs public 7-table DB + optional private overlay and reports/fills blank TCs)
+  - `02_check_inputs.py`
+  - `03_run_model.py`
+  - `04_run_monte_carlo.py`
+  - `05_combine_cases.py`
+  - `99_check_all.py`
+- Created comprehensive **`documentation/USER_GUIDE.md`** (covering basics, Simple & Full-Upstream time-series Stock-and-Flow input requirements, 7-table DB + Metal Wheel, step-by-step `00` → `05` workflow, output interpretation, and extension roadmap) and updated `README.md` & `documentation/DESIGN_recovery_database.md`.
+
 ### Full Code Test Verification
-- `99_check_all.py --code`: **9 of 9 test suites passed (182/182 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (8/8), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
+- `99_check_all.py --code`: **9 of 9 test suites passed (183/183 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (9/9), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
 
 ---
 

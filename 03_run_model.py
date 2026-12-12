@@ -1,22 +1,16 @@
 """
-02_run_model.py
+03_run_model.py
 ===============
 
 **Copyright notice:** Copyright © 2026 Empa, Matthias Roesslein
 
-STEP 1 -- solve the model and draw its figures.
+STAGE 03 -- solve the deterministic model and draw its structure and flow diagrams.
 
-    ./.venv/bin/python stages/02_run_model.py
+    ./.venv/bin/python 03_run_model.py
 
-This is the one you run. It reads the settings in `src/params_schema.py`,
-solves the case named there, writes the answer next to the input data, and
-draws the figures.
-
-
-The answer goes to <case folder>/output_data/. The figures go to figures/.
-
-To change which case runs every time, or which figures are drawn, edit
-`src/params_schema.py` -- not this file.
+Reads the active study/case in `src/params_schema.py`, solves the deterministic
+recovery model, writes outputs to `<case folder>/output_data/`, and writes
+`FigureTests`-compliant diagrams to `figures/`.
 """
 
 import os

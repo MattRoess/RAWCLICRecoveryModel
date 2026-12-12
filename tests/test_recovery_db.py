@@ -700,6 +700,33 @@ def test_metal_wheel_tc_type_and_material_fate() -> None:
         assert closure_err < 1e-12, f'Material fate closure error={closure_err}'
 
 
+def test_generic_root_pipeline_and_study_selector() -> None:
+    """
+    Verify the unified 00..05 root pipeline exists with zero product-specific
+    root scripts and that `run.study` resolves dynamically from `studies.csv`.
+    """
+    from src.params_schema import Params, apply_study
+
+    root = Path(__file__).resolve().parent.parent
+    expected = [
+        '00_parameters.py',
+        '01_database_and_translations.py',
+        '02_check_inputs.py',
+        '03_run_model.py',
+        '04_run_monte_carlo.py',
+        '05_combine_cases.py',
+        '99_check_all.py',
+    ]
+    for script in expected:
+        assert (root / script).is_file(), f'Missing root pipeline stage: {script}'
+    for legacy in ('02_electronics.py', '03_tractionmotors.py', '04_batteries.py'):
+        assert not (root / legacy).exists(), f'Product-specific root script should be removed: {legacy}'
+
+    p = apply_study(Params(), 'tractionmotors')
+    assert p.run.study == 'tractionmotors'
+    assert p.run.data_folder == 'data/tractionmotor'
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items())
              if name.startswith('test_') and callable(value)]

@@ -1,17 +1,18 @@
 """
-03_run_monte_carlo.py
+04_run_monte_carlo.py
 =====================
 
 **Copyright notice:** Copyright © 2026 Empa, Matthias Roesslein
 
-Run the model over many draws and write the figures that show what the spread
-actually is.
+STAGE 04 -- run the Monte Carlo simulation, compute MCSE/convergence/GSA,
+write `recovery_results.xlsx` (including `Material fate` and `Sensitivity (GSA)`),
+and draw all `FigureTests`-compliant figures.
 
-    ./.venv/bin/python stages/03_run_monte_carlo.py
+    ./.venv/bin/python 04_run_monte_carlo.py
 
-Everything it uses is set in `src/params_schema.py`: which case, which years,
-how many draws, the seed, the chunk size and the figure formats. Change a value
-there, run `00_parameters.py`, and run this again.
+Everything it uses is set in `src/params_schema.py` (selected via `run.study`
+from `data/database/studies.csv` or `run.data_folder`). Change a value there,
+run `00_parameters.py`, and run `01` -> `02` -> `03` -> `04`.
 
 WHAT IT WRITES
 --------------

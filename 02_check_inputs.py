@@ -1,25 +1,24 @@
 """
-01_check_inputs.py
-========================
+02_check_inputs.py
+==================
 
 **Copyright notice:** Copyright © 2026 Empa, Matthias Roesslein
 
-STEP 2 -- check that a dataset's numbers add up, before trusting a result.
+STAGE 02 -- check that a dataset's numbers add up, before trusting a result.
 
-    ./.venv/bin/python stages/01_check_inputs.py
+    ./.venv/bin/python 02_check_inputs.py
 
-Reports three things about the case named in `src/params_schema.py`:
+Reports four things about the active study/case in `src/params_schema.py`:
 
-  * COMPOSITION -- what each thing is made of should add up to 1. If it does
-    not, the whole inflow is silently scaled up or down.
-  * TRANSFER COEFFICIENTS -- how much of each resource goes where. A total
-    above 1 creates mass out of nothing and is always an error. A total below 1
-    means the missing mass leaves the system unrecorded.
-  * STRUCTURE -- every transfer coefficient writing into one output flow has to
-    describe the same layer, or deep rows end up larger than their own parents.
+  * COMPOSITION -- what each thing is made of should add up to 1.
+  * TRANSFER COEFFICIENTS -- how much of each resource goes where (sum to 1,
+    bounds in [0, 1], duplicates refused).
+  * STRUCTURE -- every transfer coefficient writing into one output flow must
+    describe the same layer.
+  * METAL WHEEL & TC_TYPE -- checks thermodynamic recovery/retention/loss
+    consistency and tramp-element risks against `data/database/metal_wheel.csv`.
 
 Nothing here changes any file. It only reports.
-
 """
 
 import os
