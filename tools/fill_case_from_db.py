@@ -6,11 +6,13 @@ tools/fill_case_from_db.py
 **Licence:** CC BY 4.0, Creative Commons Attribution 4.0 International; the full text is in `LICENSE`
 
 Populate blank transfer coefficients in a product's `case.xlsx` from the common
-database (`data/database/`), preserving manual overrides and standardising the
-sheet column order.
+database (`data/database/`, plus an optional gitignored `--local-db=...` or
+`local_db` declared in the case's `source` sheet), preserving manual overrides,
+Excel dropdowns, and standardised sheet column order.
 
     ./.venv/bin/python tools/fill_case_from_db.py data/<case_folder>
     ./.venv/bin/python tools/fill_case_from_db.py --dry-run data/<case_folder>
+    ./.venv/bin/python tools/fill_case_from_db.py --local-db=data/raw/database_local data/<case_folder>
 
 With no folder argument, reads `run.data_folder` from `src/params_schema.py`.
 Placeholders in the database are never auto-filled unless `--include-placeholders`
@@ -40,13 +42,17 @@ def main(argv: list[str] | None = None) -> int:
     dry_run = '--dry-run' in args
     overwrite = '--overwrite' in args
     include_placeholders = '--include-placeholders' in args
+    fill_metal_wheel_zeros = '--metal-wheel-zeros' in args
     db_dir = DEFAULT_DB_DIR
+    local_db: Path | None = None
     variant = ''
     folders: list[str] = []
 
     for arg in args:
         if arg.startswith('--db='):
             db_dir = Path(arg.split('=', 1)[1])
+        elif arg.startswith('--local-db='):
+            local_db = Path(arg.split('=', 1)[1])
         elif arg.startswith('--variant='):
             variant = arg.split('=', 1)[1]
         elif not arg.startswith('--'):
@@ -59,8 +65,10 @@ def main(argv: list[str] | None = None) -> int:
         report = fill_case_from_db(
             folder,
             db_dir=db_dir,
+            local_db=local_db,
             overwrite=overwrite,
             include_placeholders=include_placeholders,
+            fill_metal_wheel_zeros=fill_metal_wheel_zeros,
             variant=variant,
             dry_run=dry_run,
         )
@@ -68,8 +76,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f'[{mode}] {report.case_folder}')
         for sheet, counts in report.period_counts.items():
             filled = counts['filled_L1'] + counts['filled_L2'] + counts['filled_L3']
+            mw_note = f', MW={counts["filled_metal_wheel"]}' if counts.get('filled_metal_wheel') else ''
             print(f'  {sheet:<14} filled={filled} '
-                  f'(L1={counts["filled_L1"]}, L2={counts["filled_L2"]}, L3={counts["filled_L3"]}), '
+                  f'(L1={counts["filled_L1"]}, L2={counts["filled_L2"]}, L3={counts["filled_L3"]}{mw_note}), '
                   f'kept={counts["kept"]}, ambiguous={counts["ambiguous"]}, missing={counts["missing"]}')
         if report.ambiguous:
             print(f'  AMBIGUOUS ({len(report.ambiguous)} -- left blank for manual choice):')

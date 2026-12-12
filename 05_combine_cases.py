@@ -68,40 +68,21 @@ import re
 
 import numpy as np
 
-from src.figure_style import chart, write
+from src.figure_style import PALETTE, chart, write
 from src.monte_carlo import solve_draws
-from src.params_schema import Params
+from src.params_schema import current
 from src.plot_monte_carlo import account, header, routes
+from src.recovery_db import canonical_resource_groups, read_studies
 from src.rest import REST
-from src.units import factor, readable
+from src.units import factor, readable, scale_for
 from src.upstream import (cases_to_run, load as refresh, names_chemistries,
                           offers_scenario, scenarios_available, scenarios_to_run)
 
 LAYER_NAMES = ['product', 'component', 'material', 'element']
 
-# COLOURS FOR THE STREAMS, fixed and far apart, so each is told apart at a
-# glance and keeps the same colour from one figure to the next. The total is
-# not among them: it is black, and solid, because it is the main line.
-# The recovery rate is not a mass, so it does not take a stream colour.
-RATE_COLOUR = '#2e7d32'
-
-# FOUR WAS ENOUGH FOR THE ELECTRONICS AND IS NOT ENOUGH NOW. Wiring, motors,
-# PCBs and sensors are four; adding the battery brings its own components and
-# copper alone runs to seven, so the list wrapped and `wiring` and
-# `currentCollectorAnode` came out the same green -- two lines a reader cannot
-# tell apart, which is worse than no colour. The first four are unchanged, so
-# no existing figure moves. Beyond that the list still wraps, and a run that
-# needs more than this says so.
-STREAM_COLOURS = ('#1f77b4',   # blue
-                  '#d62728',   # red
-                  '#2ca02c',   # green
-                  '#ff7f0e',   # orange
-                  '#9467bd',   # purple
-                  '#8c564b',   # brown
-                  '#17becf',   # cyan
-                  '#bcbd22',   # olive
-                  '#e377c2',   # pink
-                  '#7f7f7f')   # grey
+# CVD-safe USWDS Grade 60 colours shared with src.figure_style.
+RATE_COLOUR = PALETTE[2]
+STREAM_COLOURS = tuple(PALETTE) + ('#4d525a', '#b50909', '#54278f', '#8a5a00')
 
 
 # HOW MANY LINES A PANEL MAY HOLD AND STILL BAND EVERY ONE OF THEM.
@@ -285,37 +266,27 @@ def _five(per_stream: dict, label: str, per_year_of):
                for stream in order])
 
 
-# THE UNIT EVERY FIGURE HERE IS DRAWN IN.
-#
-# PINNED, NOT CHOSEN PER FIGURE. `scale_for` picks the coarsest readable unit
-# from each figure's own magnitudes, which is right for a page of panels each
-# read on its own. Across THIS set it is wrong: the running totals landed in Mt
-# and the annual flows in kt, so two figures side by side could not be compared
-# without reading both axes first. Asked for 2026-09-25: "you have Mt, kt and
-# it should be either kt/year or total kt or Mt".
-#
-# A RATE AXIS CARRIES `/year`. Half of these panels are an annual flow and half
-# are its running total, and both used to be labelled with a bare mass unit.
-# The unit itself now says which, so the axis reads without the subtitle.
-AXIS_UNIT = 'kt'
+def _shared_axis_scale(unit: str, blocks: list[np.ndarray]) -> tuple[float, str]:
+    """
+    Pick ONE readable mass unit shared across all figures of a combined metal
+    from the actual data magnitudes (`src/units.scale_for`), never hardcoding `kt`.
+    """
+    tops = [float(np.nanpercentile(b, 97.5)) for b in blocks if b is not None and np.isfinite(b).any()]
+    if not tops or max(tops) <= 0:
+        return 1.0, unit
+    return scale_for(tops, unit, by='max')
 
 
 def figure_combined(whole: dict, roads: dict, years, theme: str, unit: str,
-                    label: str, title: str, streams: list[str]):
+                    label: str, title: str, streams: list[str],
+                    axis_unit: str | None = None):
     """
     THE ACCOUNT, in the same language as the other two figures.
-
-    Nothing on top of the lines, a legend of names under the axes, and one
-    meaning per line style: SOLID is a mass on the left axis, DASHED is the
-    part of the recovered mass that came back on one road, and the recovery
-    rate has the right axis to itself. The mixed dotted, dash-dot and dashed
-    patterns this replaces were a code with nothing behind it.
-
-    The order is the order the metal travels -- entering the fleet, leaving it,
-    reaching a recycler, recovered, then what did not come back -- so the
-    legend can be read straight down rather than matched item by item.
     """
-    scale, shown = factor(unit, AXIS_UNIT), AXIS_UNIT
+    if axis_unit:
+        scale, shown = factor(unit, axis_unit), axis_unit
+    else:
+        scale, shown = _shared_axis_scale(unit, [whole['outflow'], whole['recovered']])
     figure, axes, colours = chart(1320, 880, theme, 1, 1)
     panel = axes if not hasattr(axes, 'ravel') else axes.ravel()[0]
     rate_axis = panel.twinx()
@@ -352,7 +323,7 @@ def figure_combined(whole: dict, roads: dict, years, theme: str, unit: str,
                                np.nanpercentile(whole[key], 2.5, axis=0) * scale,
                                np.nanpercentile(whole[key], 97.5, axis=0) * scale,
                                color=colour, alpha=0.09, linewidth=0, zorder=1)
-        panel.plot(years, line * scale, color=colour, linewidth=width,
+        panel.plot(years, line * scale, color=colour, linewidth=1.8,
                    zorder=3, solid_capstyle='round', label=name)
 
     # THE TWO LOSSES CARRY THEIR OWN BANDS, from their own draws. They were the
@@ -367,7 +338,7 @@ def figure_combined(whole: dict, roads: dict, years, theme: str, unit: str,
                            np.nanpercentile(whole[key], 2.5, axis=0) * scale,
                            np.nanpercentile(whole[key], 97.5, axis=0) * scale,
                            color=colour, alpha=0.10, linewidth=0, zorder=1)
-        panel.plot(years, mean(whole[key]) * scale, color=colour, linewidth=2.2,
+        panel.plot(years, mean(whole[key]) * scale, color=colour, linewidth=1.8,
                    linestyle=(0, (5, 3)), zorder=3, label=name)
 
     # HANDED ON, only where some of it is: neither recovered here nor lost, so
@@ -381,7 +352,7 @@ def figure_combined(whole: dict, roads: dict, years, theme: str, unit: str,
                            np.nanpercentile(handed, 97.5, axis=0) * scale,
                            color=STREAM_COLOURS[4], alpha=0.10, linewidth=0, zorder=1)
         panel.plot(years, mean(handed) * scale, color=STREAM_COLOURS[4],
-                   linewidth=2.2, zorder=3, label='handed on, not counted here')
+                   linewidth=1.8, zorder=3, label='handed on, not counted here')
 
     with np.errstate(invalid='ignore', divide='ignore'):
         rate = np.where(whole['collected'] > 0,
@@ -394,8 +365,8 @@ def figure_combined(whole: dict, roads: dict, years, theme: str, unit: str,
                    label='recovery rate')
     rate_axis.set_ylim(0, 100)
     rate_axis.set_yticks([0, 25, 50, 75, 100])
-    rate_axis.set_ylabel('recovery rate (%)', color=RATE_COLOUR, fontsize=16)
-    rate_axis.tick_params(colors=RATE_COLOUR, labelsize=17)
+    rate_axis.set_ylabel('Recovery rate (%)', color=RATE_COLOUR, fontsize=9.5)
+    rate_axis.tick_params(colors=RATE_COLOUR, labelsize=9)
     for side in ('top', 'left', 'bottom'):
         rate_axis.spines[side].set_visible(False)
     rate_axis.spines['right'].set_color(RATE_COLOUR)
@@ -406,29 +377,23 @@ def figure_combined(whole: dict, roads: dict, years, theme: str, unit: str,
     step = _tight_step(float((high * scale).max()) / 4)
     panel.set_ylim(0, step * 4)
     panel.set_yticks([step * n for n in range(5)])
-    panel.set_ylabel(f'mass per year ({shown}/year)',
-                     color=colours['title'], fontsize=16)
+    panel.set_ylabel(f'Mass per year ({shown}/year)',
+                     color=colours['title'], fontsize=9.5)
     panel.set_xlim(years[0], years[-1])
-    panel.set_xlabel('year', color=colours['meta'], fontsize=17)
+    panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
     panel.set_xticks([y for y in years if y % 10 == 0] or list(years))
-    panel.tick_params(labelsize=18)
+    panel.tick_params(colors=colours['meta'], labelsize=9)
     panel.grid(True, axis='y', color=colours['rule'], linewidth=0.7, zorder=0)
 
-    # WRAPPED WHEN IT IS WIDER THAN THE FIGURE (2026-10-09). It lists every
-    # stream, and with six the line ran off the edge and cut the sentence that
-    # says what the bands are. One that fits is untouched, so the frozen
-    # copper_combined.png is the same figure.
-    header(figure, f'{title}: {label}, every stream added', colours,
-           f'{years[0]}-{years[-1]}, means, added per draw.  '
-           f'{" + ".join(streams)}.  DASHED: lost -- never collected, and lost '
-           f'inside recycling.  solid: everything else.  each band is 95% of '
-           f"that line's own draws", wrap=True)
-    figure.subplots_adjust(bottom=0.155)
+    header(figure, f'{title}: {label}, combined streams', colours,
+           f'{years[0]}-{years[-1]} ({" + ".join(streams)}). '
+           f'Expected annual totals with 95% intervals.', wrap=True)
+    figure.subplots_adjust(bottom=0.16)
     handles, labels = panel.get_legend_handles_labels()
     extra = rate_axis.get_legend_handles_labels()
-    legend = figure.legend(handles + extra[0], labels + extra[1], fontsize=13.5,
-                           frameon=False, ncol=5, loc='lower center',
-                           bbox_to_anchor=(0.5, 0.022), handlelength=1.9,
+    legend = figure.legend(handles + extra[0], labels + extra[1], fontsize=9.5,
+                           frameon=False, ncol=4, loc='lower center',
+                           bbox_to_anchor=(0.5, 0.015), handlelength=2.2,
                            columnspacing=1.6, handletextpad=0.45,
                            borderpad=0.0, labelspacing=0.4)
     for text in legend.get_texts():
@@ -467,41 +432,16 @@ def _short(name: str, end) -> str:
     return re.sub(r'\s{2,}', ' ', text).strip().lower() or 'total'
 
 
-def _one_panel(entries, years, theme, unit, title, subtitle, left, right):
+def _one_panel(entries, years, theme, unit, title, subtitle, left, right,
+               axis_unit: str | None = None):
     """
-    TWO PANELS, ONE ABOVE THE OTHER, AND NOTHING ON TOP OF EITHER.
-
-    It was one panel with a twin axis: the running total on the left, the
-    annual flow that builds it on the right, the second said with dashes. That
-    shape held four streams and a single band. It could not hold a band on BOTH
-    totals, and the reason is structural rather than cosmetic -- the two axes
-    are tied so their zeros share a line, so making room for one band rescales
-    the other axis too. Filled, the two bands were the same grey and crossed;
-    drawn as dashed edges they read as more lines; ruled to fit, the left axis
-    doubled and the total fell into the lower half of its own figure. Three
-    attempts, three different faults, one cause.
-
-    Split, each quantity has its own panel, its own ruling and its own filled
-    band, and there is no ambiguity about which band belongs to which line.
-    THE DASH CODE GOES WITH IT: colour now means stream and nothing else, which
-    is one thing fewer to hold.
-
-    BOTH PANELS SHARE A UNIT, NOT AN AXIS. They are drawn in the same unit --
-    kt, see AXIS_UNIT -- but `rule` gives each panel limits from its own data,
-    so a running total reaching 20,000 and an annual flow reaching 1,200 both
-    fill their own panel. A HEIGHT IN ONE THEREFORE DOES NOT COMPARE WITH A
-    HEIGHT IN THE OTHER; read the numbers.
-
-    That comparison was the point of the twin axis this replaced, and it did
-    NOT survive the split -- the docstring and both subtitles claimed it still
-    did until 2026-09-25. Letting the panels share limits would put the annual
-    flow in the bottom twentieth of its own panel, which is why they do not.
-
-    Only the bottom panel is ticked and labelled in years; they are the same
-    years.
+    Two stacked panels (running total above, annual flow below) sharing one unit.
     """
     running = [(name, _accumulate(block, years)) for name, block in entries]
-    scale, shown = factor(unit, AXIS_UNIT), AXIS_UNIT
+    if axis_unit:
+        scale, shown = factor(unit, axis_unit), axis_unit
+    else:
+        scale, shown = _shared_axis_scale(unit, [entries[0][1]])
 
     figure, axes, colours = chart(1320, 1000, theme, 2, 1, height_ratios=(3, 2))
     top, bottom = axes.ravel()
@@ -545,46 +485,43 @@ def _one_panel(entries, years, theme, unit, title, subtitle, left, right):
                           color=colours['title'], alpha=0.12, linewidth=0,
                           zorder=1)
         axis.plot(years, np.nanmean(whole, axis=0) * scale,
-                  color=colours['title'], linewidth=3.2, zorder=4,
+                  color=colours['title'], linewidth=1.8, zorder=4,
                   solid_capstyle='round')
         for place, i in enumerate(ranked):
             axis.plot(years, np.nanmean(blocks[i], axis=0) * scale,
                       color=STREAM_COLOURS[place % len(STREAM_COLOURS)],
-                      linewidth=2.2, zorder=3, solid_capstyle='round')
+                      linewidth=1.8, zorder=3, solid_capstyle='round')
 
         # THE LINES AND THE BAND, NOT THE RAW DRAWS. `blocks` is draws x years,
         # so its .max() is the single most extreme draw -- that ruled the top
         # panel to 40 Mt for a band reaching 24 and left half the panel white.
         rule(axis, [np.nanmean(b, axis=0) for b in blocks] + [low, high])
         axis.set_ylabel(f'{label} ({units})', color=colours['title'],
-                        fontsize=15)
+                        fontsize=9.5)
         axis.set_xlim(years[0], years[-1])
         axis.set_xticks([y for y in years if y % 10 == 0] or list(years))
-        axis.tick_params(labelsize=16)
+        axis.tick_params(colors=colours['meta'], labelsize=9)
         axis.grid(True, axis='y', color=colours['rule'], linewidth=0.7, zorder=0)
         axis.axhline(0, color=colours['rule'], linewidth=0.9, zorder=0)
 
     top.tick_params(labelbottom=False)
-    bottom.set_xlabel('year', color=colours['meta'], fontsize=16)
+    bottom.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
 
     header(figure, title, colours, subtitle)
 
     from matplotlib.lines import Line2D
     names = [_short(entries[0][0], years[-1])] + \
         [_short(entries[i][0], years[-1]) for i in ranked]
-    handles = [Line2D([], [], color=colours['title'], linewidth=3.2)] + [
+    handles = [Line2D([], [], color=colours['title'], linewidth=1.8)] + [
         Line2D([], [], color=STREAM_COLOURS[place % len(STREAM_COLOURS)],
-               linewidth=2.2) for place in range(len(ranked))]
+               linewidth=1.8) for place in range(len(ranked))]
 
-    # ONE STRIP, RESERVED AFTER `header` -- that function ends with
-    # tight_layout(rect=[0, 0, ...]), so a bottom margin set before it is
-    # thrown away and the legend lands on the `year` label. It wraps at five.
     per_row = 5
     rows_of_legend = -(-len(names) // per_row)
     figure.subplots_adjust(
-        bottom=((62 + 26 * rows_of_legend) / 72.0) / figure.get_figheight(),
-        hspace=0.12)
-    legend = figure.legend(handles, names, fontsize=13.5, frameon=False,
+        bottom=((56 + 22 * rows_of_legend) / 72.0) / figure.get_figheight(),
+        hspace=0.14)
+    legend = figure.legend(handles, names, fontsize=9.5, frameon=False,
                            ncol=min(per_row, len(names)), loc='lower center',
                            bbox_to_anchor=(0.5, 0.012), handlelength=1.9,
                            columnspacing=1.5, handletextpad=0.45,
@@ -594,45 +531,47 @@ def _one_panel(entries, years, theme, unit, title, subtitle, left, right):
     return figure
 
 
-def figure_with_the_bev(per_stream: dict, years, theme: str, unit: str,
-                        label: str, title: str):
+def figure_in_use_stock(per_stream: dict, years, theme: str, unit: str,
+                        label: str, title: str, axis_unit: str | None = None):
     """
-    THE METAL THAT IS WITH THE BEV, for the five: total, wire, motors, PCBs,
-    sensors.
-
-    Per year is what the fleet takes in and does not give back: entering minus
-    leaving. In complete is the running total of that -- the metal sitting in
-    cars on the road. It counts from the first year shown, so what was already
-    on the road then is not in it.
+    The material held in the in-use stock (entering minus leaving), per stream
+    and in total.
     """
     entries = _five(per_stream, label, lambda a: a['inflow'] - a['outflow'])
     return _one_panel(
         entries, years, theme, unit,
-        f'{title}: the {label} that is with the BEV',
-        f'{years[0]}-{years[-1]}, means, added per draw.  above: what the fleet '
-        f'holds; below: what it takes in each year.  a band on each total, 95% '
-        f'of its draws.  each panel is ruled to its own data -- same unit, '
-        f'different heights.  counted from {years[0]}',
-        'in the fleet', 'added per year')
+        f'{title}: {label} held in stock',
+        f'{years[0]}-{years[-1]}, means, added per draw.  above: held in stock; '
+        f'below: net addition each year.  a band on each total, 95% of its draws.  '
+        f'each panel is ruled to its own data -- same unit, different heights.  '
+        f'counted from {years[0]}',
+        'held in stock', 'added per year', axis_unit=axis_unit)
+
+
+def figure_with_the_bev(per_stream: dict, years, theme: str, unit: str,
+                        label: str, title: str, axis_unit: str | None = None):
+    """Backward-compatible wrapper delegating to `figure_in_use_stock`."""
+    return figure_in_use_stock(per_stream, years, theme, unit, label, title,
+                               axis_unit=axis_unit)
 
 
 def figure_lost(per_stream: dict, years, theme: str, unit: str,
-                label: str, title: str):
+                label: str, title: str, axis_unit: str | None = None):
     """
-    THE METAL LOST AND NOT RECYCLED, for the same five.
+    THE METAL LOST AND NOT RECYCLED, for each stream and in total.
 
-    Per year is what left the fleet and did not come back: leaving minus
+    Per year is what left the stock and did not come back: leaving minus
     recovered. In total is its running sum.
     """
     entries = _five(per_stream, label, lambda a: a['outflow'] - a['recovered'])
     return _one_panel(
         entries, years, theme, unit,
-        f'{title}: the {label} lost and not recycled',
+        f'{title}: {label} lost and not recycled',
         f'{years[0]}-{years[-1]}, means, added per draw.  above: lost in total; '
         f'below: lost each year.  a band on each total, 95% of its draws.  '
         f'each panel is ruled to its own data -- same unit, different heights.  '
         f'counted from {years[0]}',
-        'lost in total', 'lost per year')
+        'lost in total', 'lost per year', axis_unit=axis_unit)
 
 
 
@@ -800,30 +739,33 @@ def combine_one(params, wanted, label: str) -> int:
     if choice:
         combined_dir = os.path.join(combined_dir, choice)
 
-    figure = figure_combined(added(parts), roads, years, params.figures.theme,
+    whole_acc = added(parts)
+    _, shared_unit = _shared_axis_scale(
+        params.run.working_unit,
+        [whole_acc['outflow'], whole_acc['recovered'], whole_acc['inflow']],
+    )
+
+    figure = figure_combined(whole_acc, roads, years, params.figures.theme,
                              params.run.working_unit, label,
-                             params.combine.whole, streams)
-    # ⚠️ ESSENTIAL, ALL FOUR. `figures/combined/` is the whole output of this
-    # stage -- there is no detail here to separate them from, so burying them
-    # in `detail/` was sorting a folder into itself. Asked on 2026-09-29:
-    # *"why is it in the details folder."*
+                             params.combine.whole, streams,
+                             axis_unit=shared_unit)
     written = write(figure, combined_dir,
                     f'{label}_combined',
                     params.figures.enabled(), params.figures.dpi,
                     essential=True)
 
-
-    with_bev = figure_with_the_bev(per_stream, years, params.figures.theme,
-                                   params.run.working_unit,
-                                   label, params.combine.whole)
-    written += write(with_bev, combined_dir,
-                     f'{label}_with_the_bev',
+    with_stock = figure_in_use_stock(per_stream, years, params.figures.theme,
+                                     params.run.working_unit,
+                                     label, params.combine.whole,
+                                     axis_unit=shared_unit)
+    written += write(with_stock, combined_dir,
+                     f'{label}_in_use_stock',
                      params.figures.enabled(), params.figures.dpi,
                      essential=True)
 
     lost = figure_lost(per_stream, years, params.figures.theme,
                        params.run.working_unit, label,
-                       params.combine.whole)
+                       params.combine.whole, axis_unit=shared_unit)
     written += write(lost, combined_dir,
                      f'{label}_lost',
                      params.figures.enabled(), params.figures.dpi,
@@ -831,7 +773,7 @@ def combine_one(params, wanted, label: str) -> int:
 
     back = figure_recovered(per_stream, years, params.figures.theme,
                             params.run.working_unit, label,
-                            params.combine.whole)
+                            params.combine.whole, axis_unit=shared_unit)
     written += write(back, combined_dir,
                      f'{label}_recovered',
                      params.figures.enabled(), params.figures.dpi,
@@ -843,28 +785,16 @@ def combine_one(params, wanted, label: str) -> int:
 
 
 def figure_recovered(per_stream: dict, years, theme: str, unit: str,
-                     label: str, title: str):
+                     label: str, title: str, axis_unit: str | None = None):
     """
     WHERE THE RECOVERED METAL COMES FROM, per year: the total and each stream.
-
-    `<label>_combined.png` answers how much comes back. This answers how much
-    of it each stream contributed, which is the question the moment a run holds
-    more than one case -- and the only question for a metal whose cases are
-    about to grow.
-
-    THE BAND IS THE MONTE CARLO'S, NOT A SUM OF INTERVALS. It is the 2.5 and
-    97.5 percentiles of the TOTAL PER DRAW: draw i's wiring plus draw i's
-    battery, then the percentile over draws. Adding each stream's own interval
-    would give a band wider than any single world -- every stream at its low
-    end at once is not a world the model ever drew. `_five` sums per draw for
-    exactly this reason, and that is the array the band is taken from.
-
-    ONLY THE TOTAL CARRIES A BAND. Five overlapping bands are a wash, and the
-    thing a reader compares here is the height of one line against another.
     """
     entries = _five(per_stream, label, lambda a: a['recovered'])
     total_draws = entries[0][1]
-    scale, shown = factor(unit, AXIS_UNIT), AXIS_UNIT
+    if axis_unit:
+        scale, shown = factor(unit, axis_unit), axis_unit
+    else:
+        scale, shown = _shared_axis_scale(unit, [total_draws])
 
     figure, axes, colours = chart(1320, 860, theme, 1, 1)
     panel = axes if not hasattr(axes, 'ravel') else axes.ravel()[0]
@@ -874,65 +804,93 @@ def figure_recovered(per_stream: dict, years, theme: str, unit: str,
     panel.fill_between(years, low, high, color=colours['title'], alpha=0.10,
                        linewidth=0, zorder=1)
     panel.plot(years, np.nanmean(total_draws, axis=0) * scale,
-               color=colours['title'], linewidth=3.4, zorder=4,
+               color=colours['title'], linewidth=1.8, zorder=4,
                solid_capstyle='round', label=_short(entries[0][0], years[-1]))
 
     for place, (name, block) in enumerate(
             sorted(entries[1:], key=lambda pair: _short(pair[0], years[-1]))):
         panel.plot(years, np.nanmean(block, axis=0) * scale,
                    color=STREAM_COLOURS[place % len(STREAM_COLOURS)],
-                   linewidth=2.4, zorder=3, solid_capstyle='round',
+                   linewidth=1.8, zorder=3, solid_capstyle='round',
                    label=_short(name, years[-1]))
 
-    panel.set_ylabel(f'recovered per year ({shown}/year)',
-                     color=colours['title'], fontsize=16)
-    panel.set_xlabel('year', color=colours['meta'], fontsize=17)
+    panel.set_ylabel(f'Recovered per year ({shown}/year)',
+                     color=colours['title'], fontsize=9.5)
+    panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
     panel.set_xlim(years[0], years[-1])
     panel.set_ylim(bottom=0)
     panel.set_xticks([y for y in years if y % 10 == 0] or list(years))
-    panel.tick_params(labelsize=18)
+    panel.tick_params(colors=colours['meta'], labelsize=9)
     panel.grid(alpha=0.2)
 
     figure.tight_layout()
-    header(figure, f'{title}: where the {label} comes back from', colours,
-           f'{years[0]}-{years[-1]}, means, added per draw.  band: the total, '
-           f'95% of the draws -- the interval of the sum, not the sum of the '
-           f'intervals')
+    header(figure, f'{title}: recovered {label} by stream', colours,
+           f'{years[0]}-{years[-1]}. Expected annual totals with 95% interval '
+           f'for the combined sum.')
 
-    # AFTER `header`, WHICH ENDS WITH tight_layout(rect=[0, 0, ...]). A bottom
-    # margin set before it is thrown away and the legend lands on the x label.
-    # In points, not a fraction: the strip is one or two rows depending on how
-    # many streams the run holds.
     handles, labels = panel.get_legend_handles_labels()
     per_row = 5
     rows_of_legend = -(-len(labels) // per_row)
     figure.subplots_adjust(
-        bottom=((62 + 26 * rows_of_legend) / 72.0) / figure.get_figheight())
+        bottom=((56 + 22 * rows_of_legend) / 72.0) / figure.get_figheight())
     figure.legend(handles, labels, loc='lower center',
                   ncol=min(per_row, len(labels)), frameon=False,
-                  fontsize=13.5, bbox_to_anchor=(0.5, 0.008))
+                  fontsize=9.5, bbox_to_anchor=(0.5, 0.01))
     return figure
+
+
+def _resolve_combine_resources(params) -> list[tuple[tuple[str, ...], str]]:
+    """
+    Resolve `(spellings, label)` pairs purely from `params.combine.resources`
+    (if explicitly set) or from the common database (`materials.csv` +
+    `studies.csv` `combined.resources`), with zero hardcoded metal names.
+    """
+    if params.combine.resources:
+        return [(tuple(names), name) for name, names in params.combine.resources.items()]
+
+    groups = canonical_resource_groups(metals_only=True)
+    studies_df = read_studies()
+    wanted_labels: list[str] = []
+    if not studies_df.empty:
+        comb = studies_df[studies_df['study_id'] == 'combined']
+        if not comb.empty:
+            raw = str(comb.iloc[0].get('resources', '')).strip()
+            wanted_labels = [r.strip() for r in raw.split(';') if r.strip()]
+
+    if wanted_labels:
+        out = []
+        for name in wanted_labels:
+            spellings = groups.get(name) or groups.get(name.lower()) or (name,)
+            out.append((tuple(spellings), name))
+        return out
+    return [(tuple(spellings), name) for name, spellings in groups.items()]
 
 
 def main(argv=None) -> int:
     """
-    Everything this draws is decided in `src/params_schema.py`.
-
-    NO ARGUMENTS, AND NOT BY OVERSIGHT. This project is run by pressing Run on
-    the numbered stages; a switch that only exists on a command line is a
-    switch the person running this never sees. `combine.cases` says which cases
-    are added, `combine.resources` says which metals are drawn, and the case's
-    own export says which scenarios -- so this file has nothing left to be told.
+    Combine resources across cases per draw. Defaults are read from
+    `data/database/studies.csv` and `data/database/materials.csv`, or pass
+    case folders on the command line to combine an arbitrary subset.
     """
-    params = Params()
-    # WHICH CASE DECIDES THE SET. Wiring and boards alias every name to BAU, so
-    # they have no scenarios of their own; the battery does, and it is the one
-    # that says how many passes this makes.
+    params = current()
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    cli_cases = [arg for arg in raw_args if not arg.startswith('--')]
+    if cli_cases:
+        params.combine.cases = tuple(cli_cases)
+
+    if not params.run.variants:
+        studies_df = read_studies()
+        if not studies_df.empty:
+            comb = studies_df[studies_df['study_id'] == 'combined']
+            if not comb.empty and str(comb.iloc[0].get('variants', '')).strip():
+                params.run.variants = str(comb.iloc[0]['variants']).strip()
+
     deciding = next((case for case in params.combine.cases
                      if scenarios_available(params, case)),
-                    cases_to_run(params)[0])
+                    (params.combine.cases[0] if params.combine.cases
+                     else cases_to_run(params)[0]))
     scenarios = scenarios_to_run(params, deciding)
-    metals = [(names, name) for name, names in params.combine.resources.items()]
+    metals = _resolve_combine_resources(params)
 
     # EVERY METAL, IN EVERY SCENARIO, FROM ONE COMMAND. Each pass is its own
     # combine with its own copy of the settings -- a copy rather than mutating

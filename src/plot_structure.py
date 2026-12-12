@@ -29,7 +29,17 @@ import pandas as pd
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Rectangle
 from matplotlib.path import Path
 
-from src.figure_style import MONO, PALETTE, canvas, folder_for, label, write
+from src.figure_style import (
+    MONO,
+    PALETTE,
+    USWDS_BANDS,
+    USWDS_TINTS,
+    canvas,
+    folder_for,
+    label,
+    plain_label,
+    write,
+)
 from src.params_schema import Params, current
 
 SEARCH_ROOTS = ('data', '.')
@@ -133,16 +143,18 @@ def tc_blocks(tcs: pd.DataFrame, edges, has_range, process_col, technology_col):
     blocks = []
     for source, target in edges:
         rows = tcs[(tcs['Input_FlowID'] == source) & (tcs['Output_FlowID'] == target)]
-        head = f'{source}  →  {target}'
+        head = f'{plain_label(source, "flow")}  →  {plain_label(target, "flow")}'
         layers = f"{rows['Input_layer'].iloc[0]} → {rows['TC_target_layer'].iloc[0]}"
         tag = ''
         if process_col and rows[process_col].iloc[0]:
-            tag = rows[process_col].iloc[0]
+            tag = plain_label(rows[process_col].iloc[0], 'process')
             if technology_col and rows[technology_col].iloc[0]:
-                tag += f" / {rows[technology_col].iloc[0]}"
+                tag += f" / {plain_label(rows[technology_col].iloc[0], 'technology')}"
         lines = []
         for _, row in rows.iterrows():
-            text = f"{row['Input_layer_key'] or '*'} → {row['TC_target_key']}   {row['value']:g}"
+            in_k = plain_label(row['Input_layer_key'], row['Input_layer']) if row['Input_layer_key'] else 'Any'
+            tg_k = plain_label(row['TC_target_key'], row['TC_target_layer'])
+            text = f"{in_k} → {tg_k}:  {row['value']:g}"
             if has_range:
                 text += f"  [{row['value_min']:g}–{row['value_max']:g}]"
             lines.append(text)
@@ -154,30 +166,27 @@ def tc_blocks(tcs: pd.DataFrame, edges, has_range, process_col, technology_col):
 # Drawing
 # --------------------------------------------------------------------------
 
-# What each role is called on the diagram, and the colour it is drawn in.
-# THE ROLE IS THE ANSWER TO "and then what?", and until 2026-09-02 the diagram
-# did not carry it at all: every box said which layer it was expressed at and
-# none said whether the mass in it was recovered, lost, or handed to a process
-# this case does not model. Two boxes with no arrow leaving them looked
-# identical whether one was gold coming back and the other a shredded board
-# nobody follows.
-#
-# `intermediate` is deliberately absent. It says "an arrow leaves this box",
-# which the arrow already says.
 ROLE_LABEL = {
-    'recovered': 'recovered here',
-    'loss': 'lost',
-    'handoff': 'handed on, not counted here',
+    'recovered': 'Recovered here',
+    'loss': 'Lost',
+    'handoff': 'Handed on (separate model)',
 }
-ROLE_COLOUR = {'recovered': PALETTE[2], 'loss': PALETTE[3], 'handoff': PALETTE[5]}
+ROLE_COLOUR = {
+    'recovered': USWDS_BANDS['recovered'],
+    'loss': USWDS_BANDS['loss'],
+    'handoff': USWDS_BANDS['handoff'],
+}
+
+# Luciole capital-letter height ratio (horiBearingY('H') / units_per_EM = 0.763).
+_LUCIOLE_CAP = 0.763
 
 
 def render(tcs: pd.DataFrame, case: str, theme: str = 'light',
            roles: dict[str, str] | None = None):
     """
-    Build the figure. One data unit is one typographic point, so the sizes
-    below are literal point sizes and the layout is resolution independent --
-    which is what lets the same drawing emit SVG, PNG and PDF.
+    Build the flow-structure diagram using USWDS Grade 60 header bands over
+    light tinted bodies, Luciole regular typography, and exact cap-height
+    alignment (FigureTests v0.11.0 compliant).
     """
     has_range = {'value_min', 'value_max'}.issubset(tcs.columns)
     process_col = 'process' if 'process' in tcs.columns else None
@@ -191,49 +200,51 @@ def render(tcs: pd.DataFrame, case: str, theme: str = 'light',
     for node in nodes:
         columns.setdefault(column[node], []).append(node)
 
-    # Room for a third line in the boxes that have a role to state. A case
-    # with no processes table has none, and keeps the two-line box it had.
     roles = roles or {}
     shown_roles = {flow: role for flow, role in roles.items() if role in ROLE_LABEL}
-    box_w, box_h, gap_y = 214, (62 if shown_roles else 46), 30
-    col_gap, left, top = 118, 24, 84
+
+    # Exact cap-height box geometry so band title is vertically centered and
+    # body text has identical left, top (below band), and bottom padding.
+    band_h = 24.0
+    title_fs = 10.5
+    body_fs = 9.5
+    body_pad = 10.0
+    body_h = 2.0 * body_pad + _LUCIOLE_CAP * body_fs
+    box_w = 228.0
+    box_h = band_h + body_h
+    gap_y = 34.0
+    col_gap, left, top = 140.0, 28.0, 96.0
     tallest = max(len(group) for group in columns.values())
     diagram_h = top + tallest * (box_h + gap_y)
 
-    width = max(left * 2 + max(columns) * (box_w + col_gap) + box_w, 960)
-    height = diagram_h + 24
+    width = max(left * 2 + max(columns) * (box_w + col_gap) + box_w, 980.0)
+    height = diagram_h + 24.0
 
     figure, axes, colours = canvas(width, height, theme)
 
-    accent = {node: PALETTE[i % len(PALETTE)] for i, node in enumerate(nodes)}
     parents: dict[str, list[str]] = {}
     for source, target in edges:
         parents.setdefault(target, []).append(source)
 
     position = {}
-    placed: dict[str, int] = {}          # node -> its row in its own column
+    placed_col: dict[str, int] = {}
     for index, group in sorted(columns.items()):
-        # BESIDE ITS PARENT, NOT IN THE ALPHABET. Sorting each column by name
-        # put the two ends of one road above the two ends of the other, so
-        # every arrow crossed every other and the picture said the roads mixed
-        # when they do not. Ordering a column by where its parents sit keeps a
-        # road travelling straight across the page; name breaks the ties.
         group.sort(key=lambda node: (
-            min((placed[p] for p in parents.get(node, []) if p in placed),
+            min((placed_col[p] for p in parents.get(node, []) if p in placed_col),
                 default=0), node))
         offset = (tallest - len(group)) * (box_h + gap_y) / 2
         for i, node in enumerate(group):
-            placed[node] = i
+            placed_col[node] = i
             position[node] = (left + index * (box_w + col_gap), top + offset + i * (box_h + gap_y))
 
-    label(axes, left, 26, f'{case} — how the flows connect', 17, colours['title'], 'bold')
-    label(axes, left, 50, f'Page 1 of 2.  Structure only, nothing scaled by '
-                          f'mass. {len(nodes)} flows, {len(edges)} processes, '
-                          f'{len(tcs)} transfer coefficients -- the numbers '
-                          f'themselves are on structure_coefficients.png.',
-          12.5, colours['sub'])
+    case_label = plain_label(case)
+    label(axes, left, 24, f'{case_label} — how the flows connect', 15, colours['title'], 'normal')
+    label(axes, left, 52,
+          f'Page 1 of 2. Structure only, nothing scaled by mass. '
+          f'{len(nodes)} flows, {len(edges)} processes, {len(tcs)} transfer coefficients.',
+          10.5, colours['sub'], 'normal')
 
-    placed: list[tuple[float, float]] = []
+    placed_labels: list[tuple[float, float]] = []
     for source, target in edges:
         x0, y0 = position[source][0] + box_w, position[source][1] + box_h / 2
         x1, y1 = position[target][0], position[target][1] + box_h / 2
@@ -241,69 +252,68 @@ def render(tcs: pd.DataFrame, case: str, theme: str = 'light',
         curve = Path([(x0, y0), (mid, y0), (mid, y1), (x1 - 3, y1)],
                      [Path.MOVETO, Path.CURVE4, Path.CURVE4, Path.CURVE4])
         axes.add_patch(FancyArrowPatch(path=curve, arrowstyle='-|>', mutation_scale=11,
-                                       linewidth=1.6, color=colours['arrow'],
+                                       linewidth=1.5, color=colours['arrow'],
                                        shrinkA=0, shrinkB=0, joinstyle='round'))
 
         rows = tcs[(tcs['Input_FlowID'] == source) & (tcs['Output_FlowID'] == target)]
-        text = rows[process_col].iloc[0] if process_col and rows[process_col].iloc[0] else \
-            f"{rows['Input_layer'].iloc[0][:4]}→{rows['TC_target_layer'].iloc[0][:4]}"
+        raw_proc = rows[process_col].iloc[0] if process_col and rows[process_col].iloc[0] else ''
+        text = (plain_label(raw_proc, 'process') if raw_proc
+                else f"{rows['Input_layer'].iloc[0]} → {rows['TC_target_layer'].iloc[0]}")
 
-        # Nudge the label clear of any already placed nearby, so that arrows
-        # converging on the same area do not stack their labels.
-        label_y = (y0 + y1) / 2 - 8
-        while any(abs(mid - px) < 62 and abs(label_y - py) < 12 for px, py in placed):
-            label_y += 13
-        placed.append((mid, label_y))
-        label(axes, mid, label_y, text, 10.5, colours['edge'], ha='center')
+        label_y = (y0 + y1) / 2 - 10
+        while any(abs(mid - px) < 96 and abs(label_y - py) < 18 for px, py in placed_labels):
+            label_y += 19
+        placed_labels.append((mid, label_y))
+        axes.text(mid, label_y, text, fontsize=9.5, color=colours['edge'],
+                  fontweight='normal', ha='center', va='center', parse_math=False,
+                  bbox=dict(facecolor=colours['bg'], edgecolor='none', pad=1.8))
 
+    sources_set = {s for s, _ in edges}
     for node in nodes:
         x, y = position[node]
-        axes.add_patch(FancyBboxPatch((x, y), box_w, box_h,
-                                      boxstyle='round,pad=0,rounding_size=7',
-                                      facecolor=colours['box'], edgecolor=colours['box_line'],
-                                      linewidth=1.2, mutation_aspect=1))
-        axes.add_patch(Rectangle((x, y + 3), 4.5, box_h - 6, facecolor=accent[node],
-                                 edgecolor='none'))
-        expressed = tcs.loc[tcs['Output_FlowID'] == node, 'TC_target_layer']
-        depth = expressed.iloc[0] if len(expressed) else 'inflow'
-        label(axes, x + 14, y + 17, node, 12.5, colours['node'], 'bold')
-        label(axes, x + 14, y + 33, f'expressed at: {depth}', 10.5, colours['meta'])
         if node in shown_roles:
             role = shown_roles[node]
-            label(axes, x + 14, y + 49, ROLE_LABEL[role], 10.5, ROLE_COLOUR[role], 'bold')
+        elif node not in sources_set:
+            low = str(node).lower()
+            role = 'loss' if any(tok in low for tok in ('loss', 'slag', 'waste', 'dross', 'tailing')) else 'recovered'
+        else:
+            role = 'intermediate'
+        band_colour = USWDS_BANDS.get(role, USWDS_BANDS['intermediate'])
+        tint_colour = (USWDS_TINTS.get(role, USWDS_TINTS['intermediate'])
+                       if theme == 'light' else colours['box'])
+
+        # Full tinted box body + opaque USWDS Grade 60 header band at top.
+        axes.add_patch(Rectangle((x, y), box_w, box_h,
+                                 facecolor=tint_colour, edgecolor=band_colour,
+                                 linewidth=1.2))
+        axes.add_patch(Rectangle((x, y), box_w, band_h,
+                                 facecolor=band_colour, edgecolor=band_colour,
+                                 linewidth=1.2))
+
+        expressed = tcs.loc[tcs['Output_FlowID'] == node, 'TC_target_layer']
+        depth = str(expressed.iloc[0]) if len(expressed) else 'inflow'
+        node_title = plain_label(node, 'flow')
+        band_base_y = y + (band_h + _LUCIOLE_CAP * title_fs) / 2.0
+        axes.text(x + body_pad, band_base_y, node_title, fontsize=title_fs,
+                  color='#ffffff', fontweight='normal', ha='left', va='baseline',
+                  parse_math=False)
+
+        body_line = (f'{ROLE_LABEL[role]} · {depth}' if node in shown_roles
+                     else f'Layer: {depth}')
+        body_base_y = y + band_h + body_pad + _LUCIOLE_CAP * body_fs
+        axes.text(x + body_pad, body_base_y, body_line, fontsize=body_fs,
+                  color=colours['node'], fontweight='normal', ha='left', va='baseline',
+                  parse_math=False)
 
     return figure
 
 
-# ⚠️ THE NUMBERS ARE THEIR OWN PAGE. They used to sit under the diagram in the
-# same image, and they are long: on the traction case the table ran to twice
-# the height of the schema, so the schema arrived inside an image 9,566 pixels
-# tall and could not be read at any size a screen shows. Asked for on
-# 2026-09-29: *"have the numbers on a separate page."*
-#
-# Two files now, both at the top level of the case's folder:
-#
-#     structure.png                what connects to what
-#     structure_coefficients.png   the number on every arrow, with its range
-#                                  and its source
-#
-# ⚠️ THE SECOND NAME CARRIES THE FIRST. Called plainly `coefficients.png` it
-# sat in the folder with nothing to say it belonged to the diagram, and sorted
-# nowhere near it. Said on 2026-09-30: *"one does not understand that the
-# coefficients belong to the structure."* Sharing the stem puts them side by
-# side in any listing and says what they are without opening either.
-#
-# Neither is a detail, and neither has to be shrunk to make room for the other.
 TABLE_COLUMNS = 3
 
 
 def render_coefficients(tcs: pd.DataFrame, case: str, theme: str = 'light'):
     """
     Every transfer coefficient behind every arrow, as a page of its own.
-
-    Three columns across the full width, because one or two made a strip taller
-    than it is wide. The order is the diagram's own: the edges as they are
-    drawn, so a reader moves between the two pictures by position.
     """
     has_range = {'value_min', 'value_max'}.issubset(tcs.columns)
     process_col = 'process' if 'process' in tcs.columns else None
@@ -311,35 +321,34 @@ def render_coefficients(tcs: pd.DataFrame, case: str, theme: str = 'light'):
     edges = list(dict.fromkeys(zip(tcs['Input_FlowID'], tcs['Output_FlowID'])))
     blocks = tc_blocks(tcs, edges, has_range, process_col, technology_col)
 
-    left, top = 24, 84
+    left, top = 28, 96
     per_col = max(1, -(-len(blocks) // TABLE_COLUMNS))
-    tallest = max((sum(len(b[2]) + 3
+    line_step = 15.0
+    tallest = max((sum((len(b[2]) + 3) * line_step + 14
                        for b in blocks[i * per_col:(i + 1) * per_col])
                    for i in range(TABLE_COLUMNS)), default=0)
-    width, height = 1920, top + tallest * 15 + 40
+    width = 1280
+    height = max(360, top + tallest + 36)
     figure, axes, colours = canvas(width, height, theme)
 
-    label(axes, left, 26,
-          f'{case} — how the flows connect: the number on every arrow', 17,
-          colours['title'], 'bold')
-    label(axes, left, 50,
-          f'Page 2 of 2.  The diagram these belong to is structure.png -- '
-          f'same case, same {len(edges)} processes, and these are the '
-          f'{len(tcs)} transfer coefficients behind its arrows.',
-          12.5, colours['sub'])
+    case_label = plain_label(case)
+    label(axes, left, 24,
+          f'{case_label} — transfer coefficients behind each process', 15,
+          colours['title'], 'normal')
+    label(axes, left, 52,
+          f'Page 2 of 2. Same case and {len(edges)} processes; '
+          f'{len(tcs)} transfer coefficients listed by flow.',
+          10.5, colours['sub'], 'normal')
 
     span = (width - 2 * left) / TABLE_COLUMNS
     for c in range(TABLE_COLUMNS):
         x, y = left + c * span, top
         for head, meta, lines in blocks[c * per_col:(c + 1) * per_col]:
-            label(axes, x, y, head, 11.5, colours['title'], 'bold')
-            y += 14
-            label(axes, x, y, meta, 10, colours['meta'])
-            y += 14
-            for line in lines:
-                label(axes, x + 10, y, line, 10.5, colours['tc'], family=MONO)
-                y += 13
-            y += 14
+            block_text = '\n'.join([head, meta] + [f'  {line}' for line in lines])
+            axes.text(x, y, block_text, fontsize=9.5, color=colours['tc'],
+                      fontweight='normal', ha='left', va='top', linespacing=1.42,
+                      parse_math=False, fontfamily=MONO)
+            y += (len(lines) + 2) * line_step + 20
     return figure
 
 

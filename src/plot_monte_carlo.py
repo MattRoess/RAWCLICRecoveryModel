@@ -47,7 +47,7 @@ import os
 import numpy as np
 import pandas as pd
 
-from src.figure_style import PALETTE, chart, folder_for, write
+from src.figure_style import PALETTE, THEMES, chart, folder_for, plain_label, write
 from src.units import readable, scale_for
 
 LAYERS = ['Layer 1', 'Layer 2', 'Layer 3', 'Layer 4']
@@ -96,43 +96,26 @@ def _fitted(figure, text: str, fontsize: float) -> tuple[str, int]:
 
 
 def header(figure, title: str, colours, subtitle: str = '',
-           wrap: bool = False) -> None:
+           wrap: bool = True, bottom_pad: float = 0.0) -> None:
     """
-    A title, and an optional line under it, that do not collide.
-
-    THE GAP IS IN POINTS, NOT IN FIGURE FRACTIONS. matplotlib places suptitle
-    and figure.text at a FRACTION of the figure height, so a pair of positions
-    tuned on a tall figure lands on top of itself on a short one -- which is
-    exactly what happened once 04_01 produced single-year figures a third the
-    height of 04_02's five-year ones, and the title printed straight through
-    the legend line. Converting a fixed number of points into a fraction of
-    THIS figure's height keeps the spacing the same whatever the shape.
-
-    Also reserves the space it used, so tight_layout does not put a panel there.
-
-    `wrap=True` breaks a subtitle that is wider than the figure at its spaces and
-    reserves the room the extra lines take. Asked for nothing it does nothing, so no
-    other figure moves; and a subtitle that already fits is left exactly as it was, in
-    the space it reserved before. 05's combined figure asks: it lists its streams in
-    its subtitle, and with six of them the line ran off the edge and cut the sentence
-    that says what the bands are (2026-10-09).
+    A regular-weight Luciole title and optional wrapped subtitle with generous
+    point-based vertical spacing so text never collides or clips.
     """
     inches = figure.get_figheight()
     lines = 1
     if subtitle and wrap:
-        subtitle, lines = _fitted(figure, subtitle, 8.5)
+        subtitle, lines = _fitted(figure, subtitle, 9.5)
 
     def fraction(points: float) -> float:
         return 1.0 - (points / 72.0) / inches
 
-    figure.suptitle(title, color=colours['title'], fontsize=13,
-                    fontweight='bold', x=0.01, ha='left', y=fraction(16))
+    figure.suptitle(title, color=colours['title'], fontsize=12.5,
+                    fontweight='normal', x=0.02, ha='left', y=fraction(12))
     if subtitle:
-        figure.text(0.01, fraction(34), subtitle, color=colours['meta'],
-                    fontsize=8.5, ha='left', va='top')
-    # a second line of 8.5-point text takes about 11 points more
-    figure.tight_layout(rect=[0, 0, 1,
-                              fraction((46 if subtitle else 28) + 11 * (lines - 1))])
+        figure.text(0.02, fraction(36), subtitle, color=colours['meta'],
+                    fontsize=9.5, fontweight='normal', ha='left', va='top')
+    top_pts = (56 if subtitle else 34) + 14 * (lines - 1)
+    figure.tight_layout(rect=[0.0, bottom_pad, 1.0, max(0.25, fraction(top_pts))])
 
 
 def years_covered(run) -> str:
@@ -425,17 +408,20 @@ def figure_over_time(run, deterministic: pd.DataFrame | None, theme: str,
     figure, axes, colours = chart(1100, 620, theme, 1, 1)
     panel = axes if not hasattr(axes, 'ravel') else axes.ravel()[0]
 
+    has_det = False
     for index, (element, s) in enumerate(series.items()):
         colour = PALETTE[index % len(PALETTE)]
         panel.fill_between(years, s['low'] * scale, s['high'] * scale,
                            color=colour, alpha=0.18, linewidth=0)
-        panel.plot(years, s['median'] * scale, color=colour, linewidth=2.0,
-                   marker='o', markersize=4,
+        panel.plot(years, s['median'] * scale, color=colour, linewidth=1.8,
+                   marker='o', markersize=4, zorder=4,
                    label=f"{element}   {readable(s['median'][0], unit)} "
                          f"\u2192 {readable(s['median'][-1], unit)}")
         if np.isfinite(s['deterministic']).any():
+            has_det = True
             panel.plot(years, s['deterministic'] * scale, color=colour,
-                       linewidth=1.4, linestyle='--', alpha=0.9)
+                       linewidth=1.8, linestyle='--', alpha=0.9, zorder=3,
+                       label=f"{element} (deterministic)")
 
     # ⚠️ A LOG MASS AXIS, so that every legend number can be READ OFF. On one
     # shared linear axis running to copper's 55 kt, dysprosium's 928 kg lies on
@@ -452,15 +438,11 @@ def figure_over_time(run, deterministic: pd.DataFrame | None, theme: str,
     if logarithmic:
         panel.set_yscale('log')
 
-    panel.set_title('Recovered mass over time   (solid: median, with the 95% '
-                    'interval.  dashed: the deterministic run)',
-                    color=colours['title'], fontsize=12, fontweight='bold',
-                    loc='left')
-    panel.set_xlabel('year', color=colours['meta'], fontsize=11)
-    panel.set_ylabel(f'mass per year ({shown}/year)',
-                     color=colours['meta'], fontsize=11)
-    panel.set_xticks([y for y in years if y % 10 == 0] or years)
-    panel.tick_params(labelsize=11)
+    panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
+    panel.set_ylabel(f'Mass per year ({shown}/year)',
+                     color=colours['meta'], fontsize=9.5)
+    panel.set_xticks(years if len(years) <= 6 else ([y for y in years if y % 10 == 0] or years))
+    panel.tick_params(colors=colours['meta'], labelsize=9)
     # No `1e6` in the corner and no `2,020` on the year axis: an offset is a
     # multiplication left for the reader, and a thousands separator on a year
     # turns it into a quantity. A log axis has no ScalarFormatter to ask, and
@@ -468,10 +450,19 @@ def figure_over_time(run, deterministic: pd.DataFrame | None, theme: str,
     if not logarithmic:
         panel.ticklabel_format(style='plain', axis='y', useOffset=False)
     panel.grid(True, axis='y', color=colours['rule'], linewidth=0.7)
-    legend = panel.legend(fontsize=9, frameon=False, loc='upper left')
+    sub_note = (f'{years_listed(run)}. Medians with 95% intervals; '
+                f'deterministic line lies under the median where both agree.'
+                if has_det else f'{years_listed(run)}. Medians with 95% intervals.')
+    header(figure, 'Recovered mass over time', colours, sub_note)
+    handles, labels = panel.get_legend_handles_labels()
+    columns = min(3, max(1, len(labels)))
+    rows_leg = -(-len(labels) // columns)
+    figure.subplots_adjust(bottom=min(0.32, 0.12 + 0.055 * rows_leg))
+    legend = figure.legend(handles, labels, fontsize=9.5, frameon=False,
+                           ncol=columns, loc='lower center',
+                           bbox_to_anchor=(0.5, 0.01))
     for text in legend.get_texts():
         text.set_color(colours['meta'])
-    figure.tight_layout()
     return figure
 
 
@@ -632,9 +623,12 @@ def chosen(run, wanted) -> list[str]:
     recovered flow and none ever will. Drawing it beside gold and palladium
     puts a quantity that is not a material in a figure about materials.
     """
+    from src.recovery_db import material_priority
     from src.rest import REST
+
     layer = resource_key(run.keys)
-    every = sorted({e for e in run.keys[layer].unique() if e and e != REST})
+    raw = {e for e in run.keys[layer].unique() if e and e != REST}
+    every = sorted(raw, key=lambda r: (material_priority(str(r))[0], str(r).lower()))
     if not wanted:
         return every
     asked = [r.strip() for r in wanted if r.strip()]
@@ -783,7 +777,7 @@ def figure_recovery_rate(run, deterministic: pd.DataFrame | None,
     for index, (resource, s) in enumerate(lines.items()):
         colour = colours['title'] if resource == EVERYTHING \
             else PALETTE[(index - 1) % len(PALETTE)]
-        width = 2.6 if resource == EVERYTHING else 1.8
+        width = 1.8
         # A DASH PATTERN PER RESOURCE. Two resources given the same coefficients
         # have the same rate exactly, and one solid line then sits invisibly
         # under another -- which reads as a missing resource rather than as two
@@ -798,32 +792,29 @@ def figure_recovery_rate(run, deterministic: pd.DataFrame | None,
                    label=f"{resource}   {s['median'][0]:.1f} \u2192 "
                          f"{s['median'][-1]:.1f}%")
 
-    panel.set_xlabel('year', color=colours['meta'], fontsize=11)
-    panel.set_ylabel('recovered, % of that resource collected',
-                     color=colours['meta'], fontsize=11)
+    panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
+    panel.set_ylabel('Recovered (% of collected resource)',
+                     color=colours['meta'], fontsize=9.5)
     panel.set_ylim(0, 100)
-    panel.set_xticks([y for y in years if y % 10 == 0] or years)
-    panel.tick_params(labelsize=11)
+    panel.set_xticks(years if len(years) <= 6 else ([y for y in years if y % 10 == 0] or years))
+    panel.tick_params(colors=colours['meta'], labelsize=9)
     panel.grid(True, axis='y', color=colours['rule'], linewidth=0.7)
 
     header(figure, 'Recovery rate over time', colours,
-           f'{years_listed(run)}.  each resource against ITS OWN inflow, the '
-           f'black line against every resource together.  `rest` is waste and '
-           f'is in neither.  ratio per draw.  '
-           + ('median and 95%' if banded else
-              f'median only -- {len(lines)} bands would overlap into a wash; '
-              f'each spread is on its own pdf figure'))
+           f'{years_listed(run)}. Each resource against its own inflow; '
+           f'combined total covers all tracked resources (non-target remainder excluded). '
+           + ('Medians and 95% intervals.' if banded else
+              f'Medians only ({len(lines)} resources; individual spreads shown in detail panels).'))
 
-    # UNDER THE FIGURE, NOT ON IT. `loc="best"` had nowhere to go with
-    # twenty-one entries and dropped the block in the middle of the lines.
+    # UNDER THE FIGURE, NOT ON IT.
     handles, labels = panel.get_legend_handles_labels()
-    columns = 1 if len(labels) <= 8 else (2 if len(labels) <= 16 else 4)
-    room = min(0.4, 0.06 + 0.035 * np.ceil(len(labels) / columns))
+    columns = 1 if len(labels) <= 4 else (2 if len(labels) <= 10 else 3)
+    room = min(0.4, 0.12 + 0.045 * np.ceil(len(labels) / columns))
     figure.subplots_adjust(bottom=room)
-    legend = figure.legend(handles, labels, fontsize=10, frameon=False,
+    legend = figure.legend(handles, labels, fontsize=9.5, frameon=False,
                            ncol=columns, loc='lower center',
-                           bbox_to_anchor=(0.5, 0.012), handlelength=3.2,
-                           columnspacing=2.5, labelspacing=0.6)
+                           bbox_to_anchor=(0.5, 0.012), handlelength=2.8,
+                           columnspacing=2.0, labelspacing=0.5)
     for text in legend.get_texts():
         text.set_color(colours['meta'])
     return figure
@@ -945,28 +936,33 @@ def figure_fate(run, theme: str, unit: str, resources=()):
         # area, so it has to say what it is.
         for position, edge in enumerate(('outflow_low', 'outflow_high')):
             panel.plot(years, s[edge] * scale_to, color=colours['title'],
-                       linewidth=1.1, linestyle=(0, (2, 2)), alpha=0.8,
+                       linewidth=1.6, linestyle=(0, (2, 2)), alpha=0.8,
                        label='leaving the fleet, 95%' if position == 0 else None)
         if np.isfinite(s['inflow']).any():
             panel.plot(years, s['inflow'] * scale_to, color=colours['meta'],
-                       linewidth=1.4, linestyle='--', label='entering the fleet')
+                       linewidth=1.6, linestyle='--', label='entering the fleet')
 
         total = (s['recovered'][-1] + s['handed'][-1] + s['lost'][-1]
                  + s['uncollected'][-1])
         share = 100 * s['uncollected'][-1] / total if total else 0
-        panel.set_title(f'{resource}   {share:.0f}% never collected in {years[-1]}',
-                        color=colours['title'], fontsize=10, fontweight='bold')
-        panel.set_xlabel('year', color=colours['meta'], fontsize=8.5)
-        panel.set_ylabel(f'mass per year ({shown}/year)',
-                         color=colours['meta'], fontsize=8.5)
+        panel.set_title(f'{resource} ({share:.0f}% never collected in {years[-1]})',
+                        color=colours['title'], fontsize=11, fontweight='normal')
+        panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
+        panel.set_ylabel(f'Mass per year ({shown}/year)',
+                         color=colours['meta'], fontsize=9.5)
+        panel.tick_params(colors=colours['meta'], labelsize=9)
         panel.grid(True, axis='y', color=colours['rule'], linewidth=0.7)
-        legend = panel.legend(fontsize=8, frameon=False, loc='upper left')
-        for text in legend.get_texts():
-            text.set_color(colours['meta'])
 
-    header(figure, 'What becomes of it, once it leaves the fleet', colours,
-           f'{years_listed(run)}.  the three parts are MEANS and sum to the '
-           f'outflow.  thin lines: the outflow 95%.  dashed: entering the fleet')
+    header(figure, 'What becomes of material leaving the stock', colours,
+           f'{years_listed(run)}. Stacked expected annual parts sum to total outflow; '
+           f'dotted lines show 95% outflow interval.')
+    handles, labels = grid[0].get_legend_handles_labels()
+    figure.subplots_adjust(bottom=0.16)
+    legend = figure.legend(handles, labels, fontsize=9.5, frameon=False,
+                           ncol=min(4, max(1, len(labels))), loc='lower center',
+                           bbox_to_anchor=(0.5, 0.01))
+    for text in legend.get_texts():
+        text.set_color(colours['meta'])
     return figure
 
 
@@ -1143,7 +1139,7 @@ def draw_account(panel, title: str, a: dict, roads: dict, years,
         # write which can not be seen in the figures has no place there."*
         # The numbers are in the workbook's Recovered sheet, where they can be
         # read exactly instead of estimated off a flattened axis.
-        panel.plot(years, series * scale, color=colour, linewidth=width,
+        panel.plot(years, series * scale, color=colour, linewidth=1.8,
                    linestyle=style, marker='o', markersize=3, label=name)
 
     # TWO BANDS, AND THEY ARE THE TWO THE FIGURE EXISTS FOR.
@@ -1211,8 +1207,8 @@ def draw_account(panel, title: str, a: dict, roads: dict, years,
     # a per cent on the right are read off the same place.
     rate_axis.set_ylim(0, 100)
     rate_axis.set_yticks([0, 25, 50, 75, 100])
-    rate_axis.set_ylabel('recovery rate (%)', color=PALETTE[2], fontsize=15)
-    rate_axis.tick_params(colors=PALETTE[2], labelsize=17)
+    rate_axis.set_ylabel('Recovery rate (%)', color=PALETTE[2], fontsize=9.5)
+    rate_axis.tick_params(colors=PALETTE[2], labelsize=9)
     for side in ('top', 'left', 'bottom'):
         rate_axis.spines[side].set_visible(False)
     rate_axis.spines['right'].set_color(PALETTE[2])
@@ -1223,35 +1219,14 @@ def draw_account(panel, title: str, a: dict, roads: dict, years,
     panel.set_ylim(0, step * count)
     panel.set_yticks([step * n for n in range(count + 1)])
 
-    # ⚠️ THE TITLE SAYS WHAT THE PANEL IS. It does not summarise it.
-    #
-    # It has carried two wrong statements in one day. First `Dy in 2070: 2 kt
-    # left the fleet, 1 reached a recycler, 0 came back` -- a snapshot on a
-    # figure about eleven years, rounded until dysprosium read as never coming
-    # back. Then `N% of it recovered` placed directly after `leaving the
-    # fleet`, where `it` reads as the outflow while the rate drawn is over
-    # COLLECTED: 24.3% against 21.4%, the wrong quantity, not a loose word.
-    #
-    # Both survived being looked at because NEITHER COULD BE CHECKED ON THE
-    # FIGURE: the mass axis is linear to kilotonnes, so the early years lie
-    # flat on zero and no reader can tell 2.83 t from nothing, or one
-    # denominator from another. A claim a figure cannot demonstrate does not
-    # belong on it -- it belongs where it can be read exactly, which is the
-    # workbook.
-    # Named only when there is more than one panel. With one resource to a
-    # figure the header above already says which resource it is, and repeating
-    # it directly underneath is a second title saying nothing new.
     if show_title:
-        panel.set_title(f'{title}', color=colours['title'], fontsize=13,
-                        fontweight='bold')
-    panel.set_xlabel('year', color=colours['meta'], fontsize=14)
-    panel.set_ylabel(f'mass per year ({shown}/year)',
-                     color=colours['meta'], fontsize=14)
-    # Every decade, not every point. The points are still drawn as markers, so
-    # nothing is hidden -- but eleven labels along the bottom is a row of
-    # numbers to read where six is a scale to glance at.
+        panel.set_title(f'{title}', color=colours['title'], fontsize=11,
+                        fontweight='normal')
+    panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
+    panel.set_ylabel(f'Mass per year ({shown}/year)',
+                     color=colours['meta'], fontsize=9.5)
     panel.set_xticks([y for y in years if y % 10 == 0] or list(years))
-    panel.tick_params(labelsize=17)
+    panel.tick_params(colors=colours['meta'], labelsize=9)
     panel.grid(True, axis='y', color=colours['rule'], linewidth=0.7)
     panel.set_zorder(rate_axis.get_zorder() + 1)
     panel.patch.set_visible(False)
@@ -1259,36 +1234,18 @@ def draw_account(panel, title: str, a: dict, roads: dict, years,
 
 
 def account_legend(figure, for_legend, colours, rows_of: int) -> None:
-    """
-    The shared legend, UNDER the figure rather than on it.
-
-    Ten entries is a block, and a block placed anywhere inside these axes lands
-    on lines: upper left is where the rate runs, centre left is where the
-    inflow climbs through. Below the axes it covers nothing and reads in one
-    pass across rather than as a tall column.
-
-    ONE PANEL'S WORTH, not every panel's. Every panel draws the same lines, so
-    collecting them all repeated the legend once per resource -- twenty-one
-    times on the boards case, and the reserved space came out taller than the
-    figure.
-
-    It used to take a `strip_numbers` flag, because the labels carried each
-    line's value and a value belongs to one panel. No label carries a number
-    any more -- they are all readable off the axes -- so the flag had nothing
-    left to strip and is gone rather than left as a parameter nobody passes
-    anything but a constant to.
-    """
+    """The shared legend placed beneath the figure."""
     panel, rate_axis = for_legend[0]
     handles, labels = panel.get_legend_handles_labels()
     extra = rate_axis.get_legend_handles_labels()
     handles, labels = handles + extra[0], labels + extra[1]
-    room = min(0.35, 0.055 + 0.038 * np.ceil(len(labels) / 3) / max(1, rows_of))
+    room = min(0.35, 0.08 + 0.042 * np.ceil(len(labels) / 3) / max(1, rows_of))
     figure.subplots_adjust(bottom=room)
-    legend = figure.legend(handles, labels, fontsize=11, frameon=False,
+    legend = figure.legend(handles, labels, fontsize=9.5, frameon=False,
                            ncol=3, loc='lower center',
                            bbox_to_anchor=(0.5, 0.012),
-                           handlelength=3.2, columnspacing=2.5,
-                           labelspacing=0.7)
+                           handlelength=2.8, columnspacing=2.0,
+                           labelspacing=0.6)
     for text in legend.get_texts():
         text.set_color(colours['meta'])
 
@@ -1432,13 +1389,11 @@ def figure_account(run, theme: str, unit: str, resources=(), only: str = '',
     # true, and of no use to anyone asking what the figure is for. Said on
     # 2026-09-29: *"The title just bad. Give it a meaning."* The question this
     # figure answers is where the material ends up, so that is the title.
-    header(figure, f'{names}: how much comes back, and where the rest goes',
+    header(figure, f'{names}: how much comes back and where the remainder goes',
            colours,
-           f'{years_listed(run)}.  every mass is a MEAN in the same unit, so '
-           f'any two compare by the distance between them: recovered + lost + '
-           f'never collected = what left the fleet.  bands are 95%, on what '
-           f'left the fleet and on what came back.  the recovery rate is '
-           f'formed per draw and read on the right axis')
+           f'{years_listed(run)}. Expected annual masses share one unit so '
+           f'recovered, lost, and never collected sum to outflow; shaded bands '
+           f'show 95% intervals; recovery rate uses the right axis.')
     account_legend(figure, for_legend, colours, rows_of)
     return figure
 
@@ -1730,12 +1685,12 @@ def figure_trapped(run, theme: str, unit: str, resources=(), only: str = '',
         # see `_running_total`. The first is a STOCK (what is in the fleet at
         # that moment); the other two are running totals since the first year.
         stocks = (('in the fleet at that year, still driving',
-                   _running_total(s['net'], years), PALETTE[0], 3.4),
+                   _running_total(s['net'], years), PALETTE[0], 1.8),
                   ('recovered by that year, in total',
-                   _running_total(s['recovered'], years), PALETTE[1], 2.2),
+                   _running_total(s['recovered'], years), PALETTE[1], 1.8),
                   ('lost by that year, in total',
                    _running_total(s['outflow'] - s['recovered'], years),
-                   PALETTE[3], 2.2))
+                   PALETTE[3], 1.8))
         for name, block, colour, width in stocks:
             median, low, high = band(block)
             stock.fill_between(years, low * scale, high * scale, color=colour,
@@ -1764,18 +1719,16 @@ def figure_trapped(run, theme: str, unit: str, resources=(), only: str = '',
             # `lost to date` curve, which by then is the highest thing on the
             # panel.
             late = turned > (years[0] + years[-1]) / 2
-            stock.annotate(f'{turned}: the stock peaks -- after this\n'
-                           f'more {resource} leaves the fleet\nthan enters it',
+            stock.annotate(f'{turned}: stock peaks (outflow exceeds inflow)',
                            xy=(turned, stock.get_ylim()[1]),
                            xytext=(-8 if late else 8, -12),
                            textcoords='offset points', color=colours['meta'],
-                           fontsize=11, va='top',
+                           fontsize=9.5, va='top',
                            ha='right' if late else 'left')
-        stock.set_title(f'{resource}: how much is in the fleet, and where the '
-                        f'rest of what entered since {years[0]} has got to',
-                        color=colours['title'], fontsize=13, fontweight='bold')
-        stock.set_ylabel(f'total mass ({shown})',
-                         color=colours['meta'], fontsize=13)
+        stock.set_title(f'{resource}: in-use stock and cumulative fate since {years[0]}',
+                        color=colours['title'], fontsize=11, fontweight='normal')
+        stock.set_ylabel(f'Total mass ({shown})',
+                         color=colours['meta'], fontsize=9.5)
         stock.set_xticklabels([])
 
         # ---- 2. when does recovery start contributing? ----------------
@@ -1836,67 +1789,47 @@ def figure_trapped(run, theme: str, unit: str, resources=(), only: str = '',
                 f'{level}% in {round(reached)}', xy=(reached, level),
                 xytext=(-6 if near_end else 6, -14 if place % 2 else 6),
                 textcoords='offset points', color=colours['title'],
-                fontsize=11, fontweight='bold',
+                fontsize=9.5, fontweight='normal',
                 ha='right' if near_end else 'left')
 
-        # ⚠️ "NEVER" IS ALSO AN ANSWER, AND IT HAS TO BE SAID. With no
-        # threshold reached the panel drew a rising line and no mark, which
-        # reads as though the question had not been asked. For a resource whose
-        # recovery stays in single figures -- the shredded magnet is one -- the
-        # answer to "when does it start contributing" is that within this
-        # horizon it does not, and that is the finding.
         if not marked:
             contribution.annotate(
-                f'{resource} recovery never reaches 10% of what the fleet '
-                f'buys, in any year to {years[-1]}',
+                f'{resource} recovery stays below 10% of new demand through {years[-1]}',
                 xy=(years[0], ceiling), xytext=(8, -8),
                 textcoords='offset points', color=colours['title'],
-                fontsize=11, fontweight='bold', va='top')
+                fontsize=9.5, fontweight='normal', va='top')
 
-        # Four intervals or five, whichever wastes less -- keeping the fixed
-        # 0/25/50/75/100 left a panel topping out at 12% with a single label on
-        # its axis, so no value on it could be read at all.
         contribution.set_ylim(0, ceiling)
         contribution.set_yticks([step * n for n in range(count + 1)])
-        contribution.set_ylabel('% of what is entering', color=PALETTE[2],
-                                fontsize=13)
-        contribution.set_xlabel('year', color=colours['meta'], fontsize=13)
-        contribution.tick_params(colors=PALETTE[2], labelsize=14)
-        # Two lines: one title and one gloss. On one line it ran off the
-        # right edge the moment the 100% sentence grew.
+        contribution.set_ylabel('Recovered share of inflow (%)', color=PALETTE[2],
+                                fontsize=9.5)
+        contribution.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
+        contribution.tick_params(colors=PALETTE[2], labelsize=9)
         contribution.set_title(
-            f'{resource}: when does recovery start contributing to what the '
-            f'fleet buys?\n'
-            f'100% = every new car could be built from old ones.  '
-            f'Above it, the fleet gives back more than it takes.',
-            color=colours['title'], fontsize=13, fontweight='bold',
-            linespacing=1.5)
+            f'{resource}: recovered supply as a share of new inflow '
+            f'(100% covers all new demand)',
+            color=colours['title'], fontsize=11, fontweight='normal')
 
         for panel in (stock, contribution):
-            panel.tick_params(labelsize=15)
+            panel.tick_params(labelsize=9)
             panel.grid(True, axis='y', color=colours['rule'], linewidth=0.7)
-        legend = stock.legend(fontsize=11, frameon=False, loc='upper left')
-        for text in legend.get_texts():
-            text.set_color(colours['meta'])
 
     first = min(s['years'][0] for s in series.values())
     names = ', '.join(sorted(series))
-    # ⚠️ THE TITLE SAYS WHAT THE FIGURE MEANS. `What the fleet holds, gives
-    # back, and loses` names three quantities and says nothing about what
-    # reading them tells you. Said on 2026-09-29: *"Titles impossible. Give
-    # them the proper meaning."*
     step = (series[next(iter(series))]['years'][1]
             - series[next(iter(series))]['years'][0]) if len(
                 series[next(iter(series))]['years']) > 1 else 1
-    header(figure, f'{names}: how much is in the fleet, and when recovery '
-           f'starts to count', colours,
-           f'{every_years(series)}, sampled every {step}.  the upper panel is '
-           f'a TOTAL AT EACH YEAR, not a per-year flow: what is in the fleet '
-           f'at that moment, and what has come back or been lost in all the '
-           f'years up to it, integrated over the gaps between samples.  '
-           f'counted from {first}, so what was already on the road then is NOT '
-           f'in it.  medians with 95% bands.  recovered uses the model\'s own '
-           f'rate carried linearly between the years it solves')
+    header(figure, f'{names}: in-use stock and secondary supply contribution',
+           colours,
+           f'{every_years(series)} (step {step} years). Cumulative totals counted '
+           f'from {first}; medians and 95% intervals.')
+    handles, labels = stock.get_legend_handles_labels()
+    figure.subplots_adjust(bottom=0.14)
+    legend = figure.legend(handles, labels, fontsize=9.5, frameon=False,
+                           ncol=min(4, max(1, len(labels))), loc='lower center',
+                           bbox_to_anchor=(0.5, 0.01))
+    for text in legend.get_texts():
+        text.set_color(colours['meta'])
     return figure
 
 
@@ -2019,11 +1952,11 @@ def figure_losses(run, theme: str, unit: str, resources=(), only: str = '',
         # could not support. They are exact in the workbook's Recovered and
         # Contributions sheets. `most of it {biggest}` stays: the largest wedge
         # IS visible, which is the whole test.
-        summary = f'most of it {biggest}'
-        mass.set_title(f'{resource}: how much, by reason',
-                       color=colours['title'], fontsize=12, fontweight='bold')
-        mass.set_ylabel(f'lost per year ({shown}/year)',
-                        color=colours['meta'], fontsize=13)
+        summary = f'largest loss: {biggest}'
+        mass.set_title(f'{resource}: annual losses by reason',
+                       color=colours['title'], fontsize=11, fontweight='normal')
+        mass.set_ylabel(f'Lost per year ({shown}/year)',
+                        color=colours['meta'], fontsize=9.5)
 
         with np.errstate(invalid='ignore', divide='ignore'):
             for place, name in enumerate(names):
@@ -2037,25 +1970,28 @@ def figure_losses(run, theme: str, unit: str, resources=(), only: str = '',
                                    alpha=0.16, linewidth=0)
                 share.plot(years, median, color=colours_for[place],
                            linewidth=2.0, marker='o', markersize=3, label=name)
-        share.set_title(f'{resource}: the same, as a share of the outflow',
-                        color=colours['title'], fontsize=12, fontweight='bold')
-        share.set_ylabel('% of the outflow', color=colours['meta'], fontsize=13)
+        share.set_title(f'{resource}: share of outflow',
+                        color=colours['title'], fontsize=11, fontweight='normal')
+        share.set_ylabel('Share of outflow (%)', color=colours['meta'], fontsize=9.5)
 
         for panel in (mass, share):
-            panel.set_xlabel('year', color=colours['meta'], fontsize=13)
-            panel.set_xticks([y for y in years if y % 10 == 0] or years)
-            panel.tick_params(labelsize=15)
+            panel.set_xlabel('Year', color=colours['meta'], fontsize=9.5)
+            panel.set_xticks(years if len(years) <= 6 else ([y for y in years if y % 10 == 0] or years))
+            panel.tick_params(colors=colours['meta'], labelsize=9)
             panel.grid(True, axis='y', color=colours['rule'], linewidth=0.7)
-            legend = panel.legend(fontsize=11, frameon=False, loc='upper left')
-            for text in legend.get_texts():
-                text.set_color(colours['meta'])
 
     one = summary if len(series) == 1 else ''
-    header(figure, 'Why it does not come back'
-           + (f'   --   {one}' if one else ''), colours,
-           f'{years_listed(run)}.  one wedge per reason; the reasons plus what '
-           f'was recovered sum to the outflow, which is why they are MEANS.  '
-           f'shares are medians with 95%, formed per draw')
+    header(figure, 'Material losses by cause'
+           + (f' ({one})' if one else ''), colours,
+           f'{years_listed(run)}. Stacked expected losses plus recovery sum to '
+           f'total outflow; shares show medians and 95% intervals.')
+    handles, labels = grid[0].get_legend_handles_labels()
+    figure.subplots_adjust(bottom=0.16)
+    legend = figure.legend(handles, labels, fontsize=9.5, frameon=False,
+                           ncol=min(4, max(1, len(labels))), loc='lower center',
+                           bbox_to_anchor=(0.5, 0.01))
+    for text in legend.get_texts():
+        text.set_color(colours['meta'])
     return figure
 
 
@@ -2111,12 +2047,20 @@ def figure_pdf_grid(run, deterministic: pd.DataFrame | None, theme: str,
     if not series:
         return None
 
-    figure, axes, colours = chart(430 * len(years), 300 * len(series), theme,
-                                  len(series), len(years))
-    grid = np.atleast_2d(axes) if hasattr(axes, 'shape') else np.array([[axes]])
+    from matplotlib.lines import Line2D
+
+    # Wide aspect ratio (>= 1.4) so distribution panels never stretch tall.
+    panel_w = 460
+    panel_h = 265
+    figure, axes, colours = chart(panel_w * len(years),
+                                  panel_h * len(series) + 95,
+                                  theme, len(series), len(years))
+    grid = np.asarray(axes, dtype=object).reshape(len(series), len(years))
+    has_det = False
 
     for row, (element, per_year) in enumerate(series.items()):
-        colour = PALETTE[row % len(PALETTE)]
+        colour = PALETTE[0]
+        elem_disp = plain_label(element, 'material')
         for column, year in enumerate(years):
             panel = grid[row][column]
             values = per_year.get(year)
@@ -2124,39 +2068,48 @@ def figure_pdf_grid(run, deterministic: pd.DataFrame | None, theme: str,
                 panel.set_visible(False)
                 continue
             scale, shown = scale_for(values, unit)
-            density, edges = np.histogram(values * scale, bins=bins, density=True)
-            centres = 0.5 * (edges[:-1] + edges[1:])
-            density = np.convolve(density, np.ones(5) / 5.0, mode='same')
+            scaled = values * scale
+            weights = np.full(scaled.size, 1.0 / scaled.size, dtype=float)
+            n_bins = min(60, max(24, int(np.sqrt(scaled.size) / 3)))
+            panel.hist(scaled, bins=n_bins, weights=weights, color=colour,
+                       alpha=0.55, edgecolor='none')
 
-            median = float(np.median(values)) * scale
-            low = float(np.percentile(values, 2.5)) * scale
-            high = float(np.percentile(values, 97.5)) * scale
-            panel.axvspan(low, high, color=colours['meta'], alpha=0.10)
-            panel.fill_between(centres, density, color=colour, alpha=0.35, linewidth=0)
-            panel.plot(centres, density, color=colour, linewidth=1.8)
-            panel.axvline(median, color=colours['title'], linewidth=1.3)
+            median = float(np.median(scaled))
+            low = float(np.percentile(scaled, 2.5))
+            high = float(np.percentile(scaled, 97.5))
+            panel.axvline(median, color=colours['title'], linewidth=1.5, linestyle='-')
+            panel.axvline(low, color=PALETTE[0], linewidth=1.5, linestyle='--')
+            panel.axvline(high, color=PALETTE[0], linewidth=1.5, linestyle='--')
 
             point = (None if deterministic is None else
                      _deterministic_recovered(deterministic, run, element, year, layer))
             if point is not None:
-                panel.axvline(point * scale, color=PALETTE[3], linewidth=1.4,
-                              linestyle='--')
+                has_det = True
+                panel.axvline(point * scale, color=PALETTE[3], linewidth=1.5,
+                              linestyle=':')
 
-            panel.set_title(f'{element}   {year}', color=colours['title'],
-                            fontsize=11, fontweight='bold', loc='left')
-            label = (f'median {median:,.3g} {shown}   '
-                     f'95% {low:,.3g}\u2013{high:,.3g}')
-            if point is not None:
-                label += f'   deterministic {point * scale:,.3g}'
-            panel.set_xlabel(label, color=colours['meta'], fontsize=9)
-            panel.set_ylabel('density' if column == 0 else '',
-                             color=colours['meta'], fontsize=9)
-            panel.set_yticks([])
+            panel.set_title(f'{elem_disp} ({year})', color=colours['title'],
+                            fontsize=11, fontweight='normal', loc='left')
+            panel.set_xlabel(f'Recovered mass ({shown}) · median {median:,.3g}',
+                             color=colours['meta'], fontsize=9.5)
+            panel.set_ylabel('Share of the runs' if column == 0 else '',
+                             color=colours['meta'], fontsize=9.5)
+            panel.tick_params(colors=colours['meta'], labelsize=9)
             panel.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
 
-    header(figure, 'Probability density of recovered mass', colours,
-           'the pdf_<resource> figures on one page; absolute mass, each panel on '
-           'its own axis. Solid line: the median. Dashed: the deterministic run')
+    handles = [
+        Line2D([0], [0], color=colours['title'], linewidth=1.5, linestyle='-', label='Median'),
+        Line2D([0], [0], color=PALETTE[0], linewidth=1.5, linestyle='--', label='95% interval bounds'),
+    ]
+    if has_det:
+        handles.append(
+            Line2D([0], [0], color=PALETTE[3], linewidth=1.5, linestyle=':', label='Single-value estimate')
+        )
+    figure.legend(handles=handles, loc='lower center', ncol=len(handles),
+                  frameon=False, fontsize=9.5, bbox_to_anchor=(0.5, 0.01))
+    header(figure, 'Distribution of recovered mass across model runs', colours,
+           'Each panel shows absolute recovered mass on its own horizontal scale.',
+           bottom_pad=0.07)
     return figure
 
 
@@ -2240,7 +2193,7 @@ def figure_spread(run, theme: str, unit: str, most: int = 20,
                       if both_years and first != last else None)
             was = (before if before is not None
                    and abs(before[5] - now[5]) >= SPREAD_MOVED else None)
-            entries.append((f'{flow}  \u00b7  {element}', now, was))
+            entries.append((f'{plain_label(flow, "flow")} · {plain_label(element, "material")}', now, was))
     if not entries:
         return None
 
@@ -2250,53 +2203,32 @@ def figure_spread(run, theme: str, unit: str, most: int = 20,
     scale, shown = scale_for(
         np.array([v for _, now, _ in entries for v in now[:5]]), unit)
 
-    figure, panel, colours = chart(1080, 150 + 44 * len(entries), theme)
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
 
-    def bar(low, q1, median, q3, high, y, colour, hollow):
-        panel.plot([low, high], [y, y], color=colour, linewidth=1.4,
-                   alpha=0.45 if hollow else 0.6)
-        panel.plot([q1, q3], [y, y], color=colour,
-                   linewidth=7 if hollow else 10, solid_capstyle='butt',
-                   alpha=0.35 if hollow else 0.85)
-        panel.plot([median], [y], marker='|', markersize=11 if hollow else 14,
-                   color=colours['title'], markeredgewidth=1.5,
-                   alpha=0.55 if hollow else 1.0)
+    figure, panel, colours = chart(920, 170 + 38 * len(entries), theme)
+
+    def draw_interval(low, q1, median, q3, high, y, height_scale, alpha_scale):
+        panel.barh(y, max(high - low, 0.0), left=low, height=0.22 * height_scale,
+                   color=PALETTE[4], alpha=0.50 * alpha_scale, edgecolor='none')
+        panel.barh(y, max(q3 - q1, 0.0), left=q1, height=0.52 * height_scale,
+                   color=PALETTE[0], alpha=0.88 * alpha_scale, edgecolor='none')
+        panel.scatter([median], [y], marker='|', s=110 * height_scale,
+                      color=colours['title'], linewidths=1.8, zorder=5)
 
     for position, (name, now, was) in enumerate(entries):
-        colour = PALETTE[position % len(PALETTE)]
         if was is None:
-            bar(*[v * scale for v in now[:5]], position, colour, hollow=False)
-            panel.annotate(f'{now[2] * scale:,.3g}   \u00b1{now[5]:,.0f}%',
-                           (now[4] * scale, position), textcoords='offset points',
-                           xytext=(10, 0), va='center', fontsize=9.5,
-                           color=colours['meta'])
+            draw_interval(*[v * scale for v in now[:5]], position, 1.0, 1.0)
         else:
-            bar(*[v * scale for v in was[:5]], position + 0.21, colour, hollow=True)
-            bar(*[v * scale for v in now[:5]], position - 0.21, colour, hollow=False)
-            for band_, offset, year in ((was, 0.21, first), (now, -0.21, last)):
-                panel.annotate(f'{year}   {band_[2] * scale:,.3g}   '
-                               f'\u00b1{band_[5]:,.0f}%',
-                               (band_[4] * scale, position + offset),
-                               textcoords='offset points', xytext=(10, 0),
-                               va='center', fontsize=9, color=colours['meta'])
+            draw_interval(*[v * scale for v in was[:5]], position + 0.21, 0.72, 0.55)
+            draw_interval(*[v * scale for v in now[:5]], position - 0.21, 0.72, 1.0)
 
     changed = sum(1 for _, _, was in entries if was is not None)
-    # LOG, so position says how much and width says how uncertain, on one axis.
-    # These results span 0.02 kt to 232 kt and the same result grows a
-    # thousandfold across the years -- linear shows the big ones and nothing
-    # else. On a log axis a relative spread has the same width wherever it sits,
-    # so the bars are comparable to each other AND between the two years.
     panel.set_xscale('log')
 
-    # LIMITS FROM THE DATA, not from margins(). A margin is a FRACTION OF THE
-    # AXIS RANGE, and on a log axis that range is in decades -- so 0.45 padded
-    # by nearly half a decade at each end and left the bars squeezed into the
-    # middle third with empty space out to 1e-3 and 1e4. Explicit limits: a
-    # little air on the left, and enough on the right for the labels, which are
-    # drawn in data coordinates and would otherwise fall off the figure.
     drawn = [v for _, now, was in entries for band_ in (now, was)
              if band_ is not None for v in band_[:5] if v > 0]
-    panel.set_xlim(min(drawn) * scale / 2.5, max(drawn) * scale * 12)
+    panel.set_xlim(min(drawn) * scale / 2.2, max(drawn) * scale * 2.8)
     panel.xaxis.set_minor_locator(
         __import__('matplotlib').ticker.LogLocator(base=10, subs=tuple(range(2, 10)),
                                                    numticks=100))
@@ -2305,22 +2237,29 @@ def figure_spread(run, theme: str, unit: str, most: int = 20,
 
     panel.set_yticks(range(len(entries)))
     panel.set_yticklabels([e[0] for e in entries], fontsize=9.5,
-                          color=colours['meta'])
-    panel.set_xlabel(f'mass ({shown}, log scale)   '
-                     f'(thick: 50% interval, thin: 95%, tick: median)',
+                          color=colours['node'])
+    panel.tick_params(colors=colours['meta'], labelsize=9)
+    panel.set_xlabel(f'Mass ({shown}, logarithmic scale)',
                      color=colours['meta'], fontsize=9.5)
-    panel.margins(y=0.05)
+    panel.margins(y=0.06)
     panel.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
-    header(figure, f'How much, and how sure -- in {last}'
-           + (f'   --  the {len(entries)} widest of {len(entries) + trimmed}'
+    panel.grid(False, axis='y')
+
+    handles = [
+        Patch(facecolor=PALETTE[4], alpha=0.55, label='95% interval'),
+        Patch(facecolor=PALETTE[0], alpha=0.88, label='50% interval'),
+        Line2D([0], [0], color=colours['title'], marker='|', linestyle='None',
+               markersize=10, markeredgewidth=1.8, label='Median'),
+    ]
+    figure.legend(handles=handles, loc='lower center', ncol=3,
+                  frameon=False, fontsize=9.5, bbox_to_anchor=(0.55, 0.01))
+    header(figure, f'Uncertainty spread across terminal flows ({last})'
+           + (f' — top {len(entries)} of {len(entries) + trimmed}'
               if trimmed else ''), colours,
-           (f'{changed} result(s) changed since {first} and carry both years, '
-            f'{first} above {last}. The rest are identical in every year.'
+           (f'{changed} result(s) shifted since {first} (shown above {last}).'
             if changed else
-            f'every result, {last} only. Nothing here changed between {first} '
-            f'and {last}; spread.png carries the ones that did.'
-            if not both_years else
-            f'no result changed between {first} and {last}.'))
+            f'Showing {last} results across all terminal flows.'),
+           bottom_pad=0.08)
     return figure
 
 
@@ -2383,100 +2322,116 @@ def figure_mode_vs_mean(run, deterministic: pd.DataFrame, theme: str, unit: str)
 
     entries, drift = [], 0.0
     for (flow, element), (percent, point, mean) in here.items():
-        entries.append((f'{flow}  ·  {element}', percent,
-                        point * scale, mean * scale))
+        entries.append((f'{plain_label(flow, "flow")} · {plain_label(element, "material")}',
+                        percent, point * scale, mean * scale))
         across = [found[0] for year in years
                   if (found := gap(flow, element, year)) is not None]
         if len(across) > 1:
             drift = max(drift, max(across) - min(across))
 
-    # THE BIGGEST GAPS, NOT EVERY ROW. 04_01 produces hundreds of
-    # (flow, resource) pairs, and one bar each made a figure 10,277 pixels tall
-    # whose labels ran into one another. The tail of near-zero gaps is exactly
-    # the part nobody reads; the workbook's Distribution sheet has all of them.
     shown_count = min(len(entries), MAX_BARS)
     trimmed = len(entries) - shown_count
     entries.sort(key=lambda item: abs(item[1]), reverse=True)
     entries = entries[:shown_count]
     entries.sort(key=lambda item: item[1])
 
-    figure, panel, colours = chart(880, 90 + 26 * len(entries), theme)
+    from matplotlib.patches import Patch
+
+    figure, panel, colours = chart(920, 155 + 34 * len(entries), theme)
     for position, (name, percent, point, mean) in enumerate(entries):
         colour = PALETTE[3] if percent < 0 else PALETTE[2]
-        panel.barh(position, percent, height=0.62, color=colour, alpha=0.85)
-        offset = 0.4 if percent >= 0 else -0.4
-        panel.text(percent + offset, position, f'  {point:,.1f} vs {mean:,.1f} {shown}',
-                   color=colours['meta'], fontsize=7.5, va='center',
+        panel.barh(position, percent, height=0.62, color=colour, alpha=0.88)
+        offset = 0.6 if percent >= 0 else -0.6
+        panel.text(percent + offset, position, f'{point:,.1f} vs {mean:,.1f} {shown}',
+                   color=colours['node'], fontsize=9, va='center',
                    ha='left' if percent >= 0 else 'right')
 
-    panel.axvline(0, color=colours['node'], linewidth=1.0)
-    # Room for the value written at the end of each bar. Without it the longest
-    # bar's label runs off the axis and collides with the tick labels.
-    reach = max(abs(entry[1]) for entry in entries)
-    panel.set_xlim(-reach * 1.9 if any(e[1] < 0 for e in entries) else 0,
-                   reach * 1.9 if any(e[1] >= 0 for e in entries) else 0)
+    panel.axvline(0, color=colours['node'], linewidth=1.2)
+    reach = max(abs(entry[1]) for entry in entries) or 1.0
+    panel.set_xlim(-reach * 2.1 if any(e[1] < 0 for e in entries) else -reach * 0.1,
+                   reach * 2.1 if any(e[1] >= 0 for e in entries) else reach * 0.1)
     panel.set_yticks(range(len(entries)))
-    panel.set_yticklabels([entry[0] for entry in entries], fontsize=8.5,
+    panel.set_yticklabels([entry[0] for entry in entries], fontsize=9.5,
                           color=colours['node'])
-    panel.set_xlabel('deterministic run, as % away from the Monte Carlo mean',
-                     color=colours['meta'], fontsize=9)
+    panel.tick_params(colors=colours['meta'], labelsize=9)
+    panel.set_xlabel('Difference of single-value estimate from expected result (%)',
+                     color=colours['meta'], fontsize=9.5)
     panel.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
     panel.grid(False, axis='y')
-    header(figure, f'Deterministic run against the Monte Carlo mean, in {last}'
-           + (f'   --  the {len(entries)} largest gaps of '
-              f'{len(entries) + trimmed}' if trimmed else ''), colours,
-           f'a bar to the left means the single-value answer understates the '
-           f'expected mass.  across {years[0]}-{years[-1]} no gap moves by more '
-           f'than {drift:.1f} percentage points, so this year stands for all of '
-           f'them.')
+
+    handles = [
+        Patch(facecolor=PALETTE[3], alpha=0.88, label='Below expected result'),
+        Patch(facecolor=PALETTE[2], alpha=0.88, label='Above expected result'),
+    ]
+    figure.legend(handles=handles, loc='lower center', ncol=2,
+                  frameon=False, fontsize=9.5, bbox_to_anchor=(0.55, 0.01))
+    header(figure, f'Single-value estimate compared with expected result ({last})'
+           + (f' — top {len(entries)} of {len(entries) + trimmed}' if trimmed else ''),
+           colours,
+           f'Negative values indicate the single-value estimate lies below the expected outcome. '
+           f'Drift across {years[0]}–{years[-1]} is at most {drift:.1f} percentage points.',
+           bottom_pad=0.08)
     return figure
 
 
 # ----------------------------------------------------------------------
-#  4. How many draws are needed
+#  4. How many runs are needed
 # ----------------------------------------------------------------------
 
 def figure_convergence(run, theme: str, unit: str):
     """
-    Running mean and running 5th/95th percentile against the number of draws.
-
-    The mean settles long before the tails do, so a draw count chosen by
-    watching the mean will understate the interval. This figure is how the
-    setting in `data.draws` should be argued for rather than guessed.
+    Running median and running 95% interval against the number of model runs,
+    annotated with MCSE(median) and split-half W1 / IQR convergence.
     """
+    from src.sensitivity import mcse_diagnostics
+
     totals = totals_by_flow_and_element(run)
     if not totals:
         return None
 
-    # The largest flow: the one whose convergence anyone will care about.
-    name, values = max(totals.items(), key=lambda item: item[1].mean())
-    scale, shown = scale_for(values, unit)
-    values = values * scale
+    name, raw_values = max(totals.items(), key=lambda item: item[1].mean())
+    scale, shown = scale_for(raw_values, unit)
+    values = raw_values * scale
     steps = np.unique(np.geomspace(20, run.draws, 60).astype(int))
 
-    running_mean = np.array([values[:n].mean() for n in steps])
+    running_med = np.array([np.median(values[:n]) for n in steps])
     running_low = np.array([np.percentile(values[:n], INTERVAL[0]) for n in steps])
     running_high = np.array([np.percentile(values[:n], INTERVAL[-1]) for n in steps])
+    diag = mcse_diagnostics(values)
 
-    figure, panel, colours = chart(720, 340, theme)
-    panel.fill_between(steps, running_low, running_high, color=PALETTE[0], alpha=0.18,
-                       label='2.5th to 97.5th percentile')
-    panel.plot(steps, running_mean, color=PALETTE[0], linewidth=1.8, label='mean')
-    for series, style in ((running_low, ':'), (running_high, ':')):
-        panel.plot(steps, series, color=PALETTE[0], linewidth=1.0, linestyle=style)
+    figure, panel, colours = chart(760, 390, theme)
+    panel.fill_between(steps, running_low, running_high, color=PALETTE[0], alpha=0.16,
+                       label='95% interval')
+    panel.axhline(float(np.median(values)), color=colours['title'], linewidth=1.6,
+                  linestyle=':', zorder=2, label='Final median')
+    panel.plot(steps, running_med, color=PALETTE[0], linewidth=1.6, linestyle='-',
+               zorder=4, label='Running median')
+    panel.plot(steps, running_low, color=PALETTE[0], linewidth=1.6, linestyle='--',
+               zorder=3, label='95% interval bounds')
+    panel.plot(steps, running_high, color=PALETTE[0], linewidth=1.6, linestyle='--',
+               zorder=3)
 
-    panel.axhline(values.mean(), color=colours['meta'], linewidth=0.9, linestyle='--')
     panel.set_xscale('log')
-    panel.set_xlabel('draws used', color=colours['meta'], fontsize=9)
-    panel.set_ylabel(f'{name[0]} · {name[1]}  ({shown}/year)',
-                     color=colours['meta'], fontsize=9)
-    panel.set_title(f'Convergence with draw count   ({years_covered(run)})',
-                    color=colours['title'],
-                    fontsize=12, fontweight='bold', loc='left')
-    legend = panel.legend(fontsize=8, frameon=False)
-    for text in legend.get_texts():
-        text.set_color(colours['meta'])
-    figure.tight_layout()
+    panel.set_xlabel('Model runs used', color=colours['meta'], fontsize=9.5)
+    flow_disp = plain_label(name[0], 'flow')
+    res_disp = plain_label(name[1], 'material')
+    panel.set_ylabel(f'{flow_disp} · {res_disp} ({shown}/year)',
+                     color=colours['meta'], fontsize=9.5)
+    panel.tick_params(colors=colours['meta'], labelsize=9)
+    panel.grid(True, axis='both', color=colours['rule'], linewidth=0.7)
+
+    handles, leg_labels = panel.get_legend_handles_labels()
+    figure.legend(handles, leg_labels, loc='lower center', ncol=4,
+                  frameon=False, fontsize=9, bbox_to_anchor=(0.5, 0.01))
+    header(
+        figure,
+        f'Convergence with number of model runs ({years_covered(run)})',
+        colours,
+        f'Split-half W1 / IQR = {float(diag["split_half_w1_iqr"]):.4f}  ·  '
+        f'MCSE of median = {float(diag["mcse_p50"]):.3g} {shown}  ·  '
+        f'Final median lies under running median once converged.',
+        bottom_pad=0.09,
+    )
     return figure
 
 
@@ -2486,57 +2441,115 @@ def figure_convergence(run, theme: str, unit: str):
 
 def figure_sensitivity(run, theme: str):
     """
-    Rank correlation between each coefficient and the largest result.
-
-    Spearman rather than Pearson: the model is multiplicative, so the
-    relationship between a coefficient and an output is monotone but not
-    straight, and a linear correlation would understate it.
-
-    A coefficient with a high absolute correlation is where narrowing the input
-    range would narrow the answer. One near zero is not worth arguing about,
-    however uncertain it is in itself.
+    Modern given-data Global Sensitivity Analysis (GSA) on a single consistent
+    year (`run.tc_year`), combining directional PRCC with variance/dependence
+    allocation (Shapley R^2, Gamboa Rank-Sobol S1, Borgonovo W1).
     """
-    from scipy import stats
+    import matplotlib.pyplot as plt
+    from src.sensitivity import gsa_suite
 
-    totals = totals_by_flow_and_element(run)
-    if not totals or run.tc_values is None or not run.report.get('uncertain'):
+    if run.tc_values is None or not run.report.get('uncertain') or run.tcs.empty:
         return None
 
-    name, values = max(totals.items(), key=lambda item: item[1].mean())
-
-    correlations = []
-    for position in range(len(run.tcs)):
-        coefficient = run.tc_values[position]
-        if coefficient.std() == 0:
-            continue
-        rho = stats.spearmanr(coefficient, values).statistic
-        row = run.tcs.iloc[position]
-        correlations.append((f"{row['Input_FlowID']} → {row['Output_FlowID']}"
-                             f"  ·  {row['Input_layer_key']}→{row['TC_target_key']}",
-                             0.0 if np.isnan(rho) else float(rho)))
-    if not correlations:
+    target_year = str(getattr(run, 'tc_year', '') or '')
+    keys = run.keys
+    layer = resource_key(keys)
+    rec = recovered_flows(run, run.case)
+    yr_mask = (
+        (keys['Year'].fillna('').astype(str) == target_year).to_numpy()
+        if (target_year and 'Year' in keys.columns)
+        else np.ones(len(keys), dtype=bool)
+    )
+    rec_mask = keys['Stock/Flow ID'].isin(rec).to_numpy() & yr_mask & (keys[layer] != '').to_numpy()
+    if not rec_mask.any():
         return None
 
-    correlations.sort(key=lambda item: abs(item[1]))
-    correlations = correlations[-18:]
+    candidates = {}
+    for res in sorted({str(r) for r in keys.loc[rec_mask, layer]}):
+        idx = np.flatnonzero(rec_mask & (keys[layer] == res).to_numpy())
+        if idx.size:
+            y = np.asarray(run.values[idx], dtype=np.float64).sum(axis=0)
+            if y.std() > 0:
+                candidates[res] = y
+    if not candidates:
+        return None
+    res_name, values = max(candidates.items(), key=lambda item: float(item[1].mean()))
 
-    figure, panel, colours = chart(760, 60 + 24 * len(correlations), theme)
-    for position, (label_text, rho) in enumerate(correlations):
-        panel.barh(position, rho, height=0.62,
-                   color=PALETTE[2] if rho >= 0 else PALETTE[3], alpha=0.85)
-    panel.axvline(0, color=colours['node'], linewidth=1.0)
-    panel.set_yticks(range(len(correlations)))
-    panel.set_yticklabels([item[0] for item in correlations], fontsize=7.5,
-                          color=colours['node'])
-    panel.set_xlim(-1, 1)
-    panel.set_xlabel(f'rank correlation with {name[0]} · {name[1]}',
-                     color=colours['meta'], fontsize=9)
-    panel.set_title(f'Sensitivity to each coefficient   ({years_covered(run)})',
-                    color=colours['title'], fontsize=12, fontweight='bold', loc='left')
-    panel.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
-    panel.grid(False, axis='y')
-    figure.tight_layout()
-    return figure
+    labels = []
+    for _, row in run.tcs.iterrows():
+        src_f = plain_label(row['Input_FlowID'], 'flow')
+        dst_f = plain_label(row['Output_FlowID'], 'flow')
+        tgt_k = plain_label(row['TC_target_key'], row['TC_target_layer'])
+        inp_k_raw = str(row.get('Input_layer_key', '') or '').strip()
+        if inp_k_raw and inp_k_raw != '*':
+            inp_k = plain_label(inp_k_raw, str(row.get('Input_layer', '') or ''))
+            labels.append(f'{src_f} → {dst_f} · {inp_k} → {tgt_k}')
+        else:
+            labels.append(f'{src_f} → {dst_f} · {tgt_k}')
+    gsa = gsa_suite(run.tc_values, values, names=labels)
+    if gsa.empty:
+        return None
+    top = gsa.head(12).iloc[::-1].reset_index(drop=True)
+
+    colours = THEMES[theme]
+    height_in = max(4.2, (130 + 30 * len(top)) / 72.0)
+    fig, (ax_prcc, ax_var) = plt.subplots(
+        1, 2, figsize=(9.6, min(height_in, 6.7)), sharey=True,
+        gridspec_kw={'width_ratios': [1.0, 1.1]},
+    )
+    fig.patch.set_facecolor(colours['bg'])
+    y_pos = np.arange(len(top))
+
+    # Left panel: directional PRCC
+    prcc_vals = top['prcc'].to_numpy()
+    ax_prcc.set_facecolor(colours['bg'])
+    ax_prcc.barh(
+        y_pos, prcc_vals, height=0.62,
+        color=[PALETTE[2] if v >= 0 else PALETTE[3] for v in prcc_vals],
+        alpha=0.88,
+    )
+    ax_prcc.axvline(0, color=colours['node'], linewidth=1.2)
+    ax_prcc.set_xlim(-1.05, 1.05)
+    ax_prcc.set_yticks(y_pos)
+    ax_prcc.set_yticklabels(top['parameter'].tolist(), fontsize=9, color=colours['node'])
+    ax_prcc.set_xlabel('Partial rank correlation (PRCC)', color=colours['meta'], fontsize=9.5)
+    ax_prcc.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
+    ax_prcc.grid(False, axis='y')
+
+    # Right panel: Shapley variance share + Gamboa Rank-Sobol + Borgonovo W1
+    ax_var.set_facecolor(colours['bg'])
+    ax_var.barh(y_pos, top['shapley_r2'].to_numpy(), height=0.58,
+                color=PALETTE[0], alpha=0.82, label='Shapley variance share')
+    ax_var.scatter(top['rank_sobol_s1'].to_numpy(), y_pos,
+                   color=PALETTE[1], marker='o', s=36, zorder=4, label='Rank-Sobol first order')
+    ax_var.scatter(top['borgonovo_w1'].to_numpy(), y_pos,
+                   color=PALETTE[5], marker='D', s=32, zorder=4, label='Borgonovo W1')
+    ax_var.set_xlim(0.0, 1.05)
+    ax_var.set_xlabel('Global sensitivity index (0 to 1)', color=colours['meta'], fontsize=9.5)
+    ax_var.grid(True, axis='x', color=colours['rule'], linewidth=0.7)
+    ax_var.grid(False, axis='y')
+
+    for ax in (ax_prcc, ax_var):
+        for spine in ('top', 'right'):
+            ax.spines[spine].set_visible(False)
+        ax.tick_params(colors=colours['meta'], labelsize=9)
+
+    yr_text = f'year {target_year}' if target_year else 'all years'
+    r2_tot = float(top['r2_total'].iloc[0])
+    res_disp = plain_label(res_name, 'material')
+    handles, leg_labels = ax_var.get_legend_handles_labels()
+    fig.legend(
+        handles, leg_labels, loc='lower center', ncol=3, frameon=False,
+        fontsize=9.5, bbox_to_anchor=(0.58, 0.01),
+    )
+    header(
+        fig,
+        f'Global sensitivity of recovered {res_disp} ({yr_text})',
+        colours,
+        f'Directional partial rank correlation (left) and variance/distribution indices (right; total R² = {r2_tot:.2f}).',
+        bottom_pad=0.09,
+    )
+    return fig
 
 
 # ----------------------------------------------------------------------
@@ -2707,10 +2720,13 @@ def figure_pdf(run, element: str, deterministic: pd.DataFrame | None,
     if not panels_with_data:
         return None
 
+    from matplotlib.lines import Line2D
+
     columns = min(len(panels_with_data), 3)
     rows = int(np.ceil(len(panels_with_data) / columns))
-    figure, axes, colours = chart(340 * columns, 260 * rows, theme, rows, columns)
+    figure, axes, colours = chart(440 * columns, 280 * rows + 95, theme, rows, columns)
     panels = np.atleast_1d(axes).ravel()
+    has_det = False
 
     for panel, year in zip(panels, panels_with_data):
         positions = recovered_rows(run, element, year, layer)
@@ -2718,33 +2734,46 @@ def figure_pdf(run, element: str, deterministic: pd.DataFrame | None,
         scale, shown = scale_for(totals, unit)
         totals = totals * scale
 
-        # Freedman-Diaconis: the bin width that suits the data, so more draws
-        # give a smoother curve instead of the same 60 ragged bars.
-        bins = min(200, max(30, int(np.sqrt(totals.size) / 2)))
-        panel.hist(totals, bins=bins, density=True, color=PALETTE[0],
-                   alpha=0.75, edgecolor='none')
+        n_bins = min(60, max(24, int(np.sqrt(totals.size) / 3)))
+        weights = np.full(totals.size, 1.0 / totals.size, dtype=float)
+        panel.hist(totals, bins=n_bins, weights=weights, color=PALETTE[0],
+                   alpha=0.55, edgecolor='none')
 
         low, _, median, _, high = _band(totals)
-        panel.axvspan(low, high, color=colours['meta'], alpha=0.10)
-        panel.axvline(totals.mean(), color=colours['title'], linewidth=1.5)
+        panel.axvline(median, color=colours['title'], linewidth=1.5, linestyle='-')
+        panel.axvline(low, color=PALETTE[0], linewidth=1.5, linestyle='--')
+        panel.axvline(high, color=PALETTE[0], linewidth=1.5, linestyle='--')
 
         if deterministic is not None:
             point = _deterministic_recovered(deterministic, run, element, year, layer)
             if point is not None:
+                has_det = True
                 panel.axvline(point * scale, color=PALETTE[3], linewidth=1.5,
-                              linestyle='--')
+                              linestyle=':')
 
-        panel.set_title(f'{year}   median {median:,.3g} {shown}',
-                        color=colours['title'], fontsize=10, fontweight='bold')
-        panel.set_xlabel(f'{shown}', color=colours['meta'], fontsize=8.5)
-        panel.set_ylabel('density', color=colours['meta'], fontsize=8.5)
+        panel.set_title(f'{year} · median {median:,.3g} {shown}',
+                        color=colours['title'], fontsize=11, fontweight='normal')
+        panel.set_xlabel(f'Recovered mass ({shown})', color=colours['meta'], fontsize=9.5)
+        panel.set_ylabel('Share of the runs', color=colours['meta'], fontsize=9.5)
+        panel.tick_params(colors=colours['meta'], labelsize=9)
 
     for panel in panels[len(panels_with_data):]:
         panel.axis('off')
 
-    header(figure, f'{element} recovered per year', colours,
-           'solid: Monte Carlo mean    dashed: deterministic    '
-           'shaded: 95% interval')
+    handles = [
+        Line2D([0], [0], color=colours['title'], linewidth=1.5, linestyle='-', label='Median'),
+        Line2D([0], [0], color=PALETTE[0], linewidth=1.5, linestyle='--', label='95% interval bounds'),
+    ]
+    if has_det:
+        handles.append(
+            Line2D([0], [0], color=PALETTE[3], linewidth=1.5, linestyle=':', label='Single-value estimate')
+        )
+    elem_disp = plain_label(element, 'material')
+    figure.legend(handles=handles, loc='lower center', ncol=len(handles),
+                  frameon=False, fontsize=9.5, bbox_to_anchor=(0.5, 0.01))
+    header(figure, f'{elem_disp} recovered per year', colours,
+           'Distribution across model runs with median and 95% interval.',
+           bottom_pad=0.09)
     return figure
 
 

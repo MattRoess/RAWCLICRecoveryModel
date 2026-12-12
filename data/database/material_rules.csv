@@ -1,0 +1,156 @@
+priority_rank,material_group,is_metal,match_type,pattern,canonical_resource,display_name,notes
+99,99_unspecified_rest,False,exact,rest,rest,Unspecified remainder,Derived composition remainder (src/rest.py)
+99,99_unspecified_rest,False,contains,unitemised,rest,Unspecified remainder,Unitemised mass fraction
+99,99_unspecified_rest,False,contains,unspecified,rest,Unspecified remainder,Unspecified mass fraction
+1,01_ferrous_steel,True,exact,fe,steel,Iron (Fe),Elemental iron
+1,01_ferrous_steel,True,contains,fealloy,steel,Steel and iron alloys,Ferrous alloy stream
+1,01_ferrous_steel,True,contains,fe_alloy,steel,Steel and iron alloys,Ferrous alloy stream
+1,01_ferrous_steel,True,contains,steel,steel,Steel,Carbon/alloy/electrical/stainless steel
+1,01_ferrous_steel,True,regex,(?<!non)(?<!non_)(?<!non-)(?:^|[^a-z0-9])ferrous,steel,Ferrous metals,Ferrous scrap or fraction (excludes nonferrous)
+1,01_ferrous_steel,True,contains,castfe,steel,Cast iron,Cast iron alloy
+1,01_ferrous_steel,True,regex,(?:^|[^a-z]|cast)iron,steel,Iron,Iron or cast iron (excludes environment)
+1,01_ferrous_steel,True,contains,lamination,steel,Electrical steel lamination,Motor lamination steel
+1,01_ferrous_steel,True,contains,s235,steel,Structural steel,EN structural steel grade
+1,01_ferrous_steel,True,contains,s355,steel,Structural steel,EN structural steel grade
+1,01_ferrous_steel,True,contains,stainless,steel,Stainless steel,Stainless steel grade
+1,01_ferrous_steel,True,word,304,steel,Stainless steel,Austenitic stainless steel grade
+1,01_ferrous_steel,True,word,316,steel,Stainless steel,Austenitic stainless steel grade
+1,01_ferrous_steel,True,word,m19,steel,Electrical steel,Electrical steel grade
+1,01_ferrous_steel,True,word,m27,steel,Electrical steel,Electrical steel grade
+1,01_ferrous_steel,True,word,m36,steel,Electrical steel,Electrical steel grade
+1,01_ferrous_steel,True,contains,electricalsteel,steel,Electrical steel,Electrical steel family
+2,02_copper_brass,True,exact,cu,copper,Copper (Cu),Elemental copper
+2,02_copper_brass,True,contains,cualloy,copper,Copper alloys,Copper alloy stream
+2,02_copper_brass,True,contains,cu_alloy,copper,Copper alloys,Copper alloy stream
+2,02_copper_brass,True,contains,copper,copper,Copper,Copper metal or alloy
+2,02_copper_brass,True,contains,brass,copper,Brass,Copper-zinc alloy
+2,02_copper_brass,True,contains,bronze,copper,Bronze,Copper-tin alloy
+2,02_copper_brass,True,prefix,cw0,copper,Copper alloy,EN copper wrought grade
+2,02_copper_brass,True,contains,wiring,copper,Wiring,Copper-rich wiring assembly
+2,02_copper_brass,True,contains,cable,copper,Cables,Copper-rich cable assembly
+2,02_copper_brass,True,contains,winding,copper,Windings,Copper stator/rotor windings
+2,02_copper_brass,True,contains,terminal,copper,Terminals,Electrical terminals
+2,02_copper_brass,True,contains,busbar,copper,Busbars,Conductive busbars
+2,02_copper_brass,True,contains,heatexchanger,copper,Heat exchanger,Copper/aluminium heat exchanger
+3,03_aluminium,True,exact,al,aluminium,Aluminium (Al),Elemental aluminium
+3,03_aluminium,True,contains,alalloy,aluminium,Aluminium alloys,Aluminium alloy stream
+3,03_aluminium,True,contains,al_alloy,aluminium,Aluminium alloys,Aluminium alloy stream
+3,03_aluminium,True,contains,alumin,aluminium,Aluminium,Aluminium or aluminum spelling
+3,03_aluminium,True,contains,alsi,aluminium,Cast aluminium (AlSi),Al-Si casting alloy
+3,03_aluminium,True,contains,al_5xxx,aluminium,Aluminium 5xxx alloy,Wrought Al 5xxx series
+3,03_aluminium,True,contains,al_6xxx,aluminium,Aluminium 6xxx alloy,Wrought Al 6xxx series
+3,03_aluminium,True,contains,al_7xxx,aluminium,Aluminium 7xxx alloy,Wrought Al 7xxx series
+3,03_aluminium,True,contains,wrought1000,aluminium,Aluminium 1xxx alloy,Wrought Al 1xxx series
+3,03_aluminium,True,contains,wrought2000,aluminium,Aluminium 2xxx alloy,Wrought Al 2xxx series
+3,03_aluminium,True,contains,wrought3000,aluminium,Aluminium 3xxx alloy,Wrought Al 3xxx series
+3,03_aluminium,True,contains,wrought4000,aluminium,Aluminium 4xxx alloy,Wrought Al 4xxx series
+3,03_aluminium,True,contains,wrought5000,aluminium,Aluminium 5xxx alloy,Wrought Al 5xxx series
+3,03_aluminium,True,contains,wrought6000,aluminium,Aluminium 6xxx alloy,Wrought Al 6xxx series
+3,03_aluminium,True,contains,wrought7000,aluminium,Aluminium 7xxx alloy,Wrought Al 7xxx series
+3,03_aluminium,True,contains,en aw,aluminium,Wrought aluminium,EN AW wrought aluminium grade
+3,03_aluminium,True,contains,en_aw,aluminium,Wrought aluminium,EN AW wrought aluminium grade
+3,03_aluminium,True,contains,castal,aluminium,Cast aluminium,Cast aluminium family
+3,03_aluminium,True,word,a356,aluminium,Cast aluminium,AlSi7Mg casting grade
+3,03_aluminium,True,word,a380,aluminium,Cast aluminium,AlSiCu die-casting grade
+3,03_aluminium,True,word,6060,aluminium,Aluminium 6060,Wrought Al 6060 grade
+3,03_aluminium,True,word,6061,aluminium,Aluminium 6061,Wrought Al 6061 grade
+3,03_aluminium,True,word,6082,aluminium,Aluminium 6082,Wrought Al 6082 grade
+3,03_aluminium,True,word,3003,aluminium,Aluminium 3003,Wrought Al 3003 grade
+3,03_aluminium,True,contains,housing,aluminium,Housing,Metallic housing assembly
+3,03_aluminium,True,contains,enclosure,aluminium,Enclosure,Metallic enclosure assembly
+3,03_aluminium,True,contains,supportframe,aluminium,Support frame,Structural metal frame
+4,04_magnets_ree,True,exact,nd,neodymium,Neodymium (Nd),Rare-earth magnet element
+4,04_magnets_ree,True,exact,pr,praseodymium,Praseodymium (Pr),Rare-earth magnet element
+4,04_magnets_ree,True,exact,dy,dysprosium,Dysprosium (Dy),Heavy rare-earth magnet element
+4,04_magnets_ree,True,exact,tb,terbium,Terbium (Tb),Heavy rare-earth magnet element
+4,04_magnets_ree,True,exact,sm,samarium,Samarium (Sm),Rare-earth magnet element
+4,04_magnets_ree,True,exact,gd,gadolinium,Gadolinium (Gd),Rare-earth element
+4,04_magnets_ree,True,exact,ce,cerium,Cerium (Ce),Rare-earth element
+4,04_magnets_ree,True,exact,la,lanthanum,Lanthanum (La),Rare-earth element
+4,04_magnets_ree,True,contains,ndfeb,magnet,NdFeB permanent magnet,Sintered rare-earth magnet
+4,04_magnets_ree,True,contains,magnet,magnet,Permanent magnet,Permanent magnet material/component
+4,04_magnets_ree,True,contains,ferrit,magnet,Ferrite magnet,Ceramic ferrite magnet
+4,04_magnets_ree,True,contains,rare_earth,rare_earth,Rare-earth elements,Rare-earth oxide/metal stream
+4,04_magnets_ree,True,word,ree,rare_earth,Rare-earth elements,Rare-earth stream
+5,05_battery_metals,True,exact,li,lithium,Lithium (Li),Battery metal
+5,05_battery_metals,True,exact,co,cobalt,Cobalt (Co),Battery metal
+5,05_battery_metals,True,exact,ni,nickel,Nickel (Ni),Battery/alloy metal
+5,05_battery_metals,True,exact,mn,manganese,Manganese (Mn),Battery/alloy metal
+5,05_battery_metals,True,exact,na,sodium,Sodium (Na),Sodium-ion battery element
+5,05_battery_metals,True,exact,p,phosphorus,Phosphorus (P),LFP cathode element
+5,05_battery_metals,True,contains,lithium,lithium,Lithium,Lithium compound or metal
+5,05_battery_metals,True,contains,cobalt,cobalt,Cobalt,Cobalt compound or metal
+5,05_battery_metals,True,contains,nickel,nickel,Nickel,Nickel compound or metal
+5,05_battery_metals,True,contains,manganese,manganese,Manganese,Manganese compound or metal
+5,05_battery_metals,True,contains,sodium,sodium,Sodium,Sodium compound or metal
+5,05_battery_metals,True,contains,cathode,cathode,Cathode active material,Battery cathode
+5,05_battery_metals,True,contains,anode,anode,Anode active material,Battery anode
+5,05_battery_metals,True,contains,black_mass,black_mass,Black mass,Shredded battery electrode fraction
+5,05_battery_metals,True,contains,blackmass,black_mass,Black mass,Shredded battery electrode fraction
+5,05_battery_metals,True,contains,electrolyte,electrolyte,Electrolyte,Battery electrolyte
+5,05_battery_metals,True,contains,cell,cell,Battery cell,Electrochemical cell component
+6,06_pcb_electronics_metals,True,exact,au,gold,Gold (Au),Precious metal
+6,06_pcb_electronics_metals,True,exact,ag,silver,Silver (Ag),Precious metal
+6,06_pcb_electronics_metals,True,exact,pd,palladium,Palladium (Pd),Platinum-group metal
+6,06_pcb_electronics_metals,True,exact,pt,platinum,Platinum (Pt),Platinum-group metal
+6,06_pcb_electronics_metals,True,exact,rh,rhodium,Rhodium (Rh),Platinum-group metal
+6,06_pcb_electronics_metals,True,exact,sn,tin,Tin (Sn),Solder and electronics metal
+6,06_pcb_electronics_metals,True,exact,in,indium,Indium (In),Critical electronics metal
+6,06_pcb_electronics_metals,True,exact,ta,tantalum,Tantalum (Ta),Capacitor metal
+6,06_pcb_electronics_metals,True,exact,ga,gallium,Gallium (Ga),Semiconductor metal
+6,06_pcb_electronics_metals,True,exact,ge,germanium,Germanium (Ge),Semiconductor metalloid
+6,06_pcb_electronics_metals,True,exact,sb,antimony,Antimony (Sb),Alloy/flame-retardant metalloid
+6,06_pcb_electronics_metals,True,exact,bi,bismuth,Bismuth (Bi),Solder/alloy metal
+6,06_pcb_electronics_metals,True,exact,pb,lead,Lead (Pb),Solder/ballast metal
+6,06_pcb_electronics_metals,True,exact,zn,zinc,Zinc (Zn),Galvanising/alloy metal
+6,06_pcb_electronics_metals,True,exact,cr,chromium,Chromium (Cr),Alloying metal
+6,06_pcb_electronics_metals,True,exact,ti,titanium,Titanium (Ti),Alloying/structural metal
+6,06_pcb_electronics_metals,True,exact,si,silicon,Silicon (Si),Alloying/semiconductor metalloid
+6,06_pcb_electronics_metals,True,exact,mg,magnesium,Magnesium (Mg),Lightweight structural metal
+6,06_pcb_electronics_metals,True,contains,mgalloy,magnesium,Magnesium alloys,Magnesium alloy family
+6,06_pcb_electronics_metals,True,exact,nb,niobium,Niobium (Nb),Micro-alloying metal
+6,06_pcb_electronics_metals,True,exact,v,vanadium,Vanadium (V),Alloying metal
+6,06_pcb_electronics_metals,True,exact,w,tungsten,Tungsten (W),Refractory metal
+6,06_pcb_electronics_metals,True,exact,mo,molybdenum,Molybdenum (Mo),Alloying metal
+6,06_pcb_electronics_metals,True,exact,cd,cadmium,Cadmium (Cd),Trace metal
+6,06_pcb_electronics_metals,True,exact,b,boron,Boron (B),Magnet/steel alloying element
+6,06_pcb_electronics_metals,True,exact,c,graphite,Graphite / Carbon (C),Anode graphite or alloying carbon
+6,06_pcb_electronics_metals,True,contains,graphite,graphite,Graphite,Battery anode graphite
+6,06_pcb_electronics_metals,True,contains,gold,gold,Gold,Gold metal
+6,06_pcb_electronics_metals,True,contains,silver,silver,Silver,Silver metal
+6,06_pcb_electronics_metals,True,contains,palladium,palladium,Palladium,Palladium metal
+6,06_pcb_electronics_metals,True,word,tin,tin,Tin,Tin metal/solder (word match excludes sorting/melting)
+6,06_pcb_electronics_metals,True,contains,indium,indium,Indium,Indium metal
+6,06_pcb_electronics_metals,True,contains,tantalum,tantalum,Tantalum,Tantalum metal
+6,06_pcb_electronics_metals,True,contains,zinc,zinc,Zinc,Zinc metal
+6,06_pcb_electronics_metals,True,contains,magnesium,magnesium,Magnesium,Magnesium metal
+6,06_pcb_electronics_metals,True,contains,pcb,pcb,Printed circuit board,Electronic board assembly
+6,06_pcb_electronics_metals,True,contains,board,pcb,Electronic board,Electronic board assembly
+6,06_pcb_electronics_metals,True,contains,electronics,electronics,Electronics,Electronic assembly
+6,06_pcb_electronics_metals,True,contains,sensor,sensor,Sensors,Electronic sensor assembly
+90,90_non_metals_other,False,exact,o,non_metal,Oxygen (O),Non-metal element
+90,90_non_metals_other,False,exact,h,non_metal,Hydrogen (H),Non-metal element
+90,90_non_metals_other,False,exact,n,non_metal,Nitrogen (N),Non-metal element
+90,90_non_metals_other,False,exact,f,non_metal,Fluorine (F),Non-metal element
+90,90_non_metals_other,False,exact,cl,non_metal,Chlorine (Cl),Non-metal element
+90,90_non_metals_other,False,contains,plastic,plastic,Plastics,Non-metal polymer
+90,90_non_metals_other,False,contains,polymer,plastic,Polymers,Non-metal polymer
+90,90_non_metals_other,False,contains,insulation,insulation,Insulation,Thermal/electrical insulation
+90,90_non_metals_other,False,contains,paint,paint,Paint and coatings,Surface coating
+90,90_non_metals_other,False,contains,rubber,rubber,Rubber and elastomers,Elastomer fraction
+90,90_non_metals_other,False,contains,glass,glass,Glass,Glass fraction
+90,90_non_metals_other,False,contains,refrigerant,refrigerant,Refrigerant,Working fluid (depollution)
+90,90_non_metals_other,False,contains,coolant,coolant,Coolant,Cooling fluid
+90,90_non_metals_other,False,contains,separator,separator,Polymer separator,Battery separator film
+90,90_non_metals_other,False,contains,casing,non_metal,Polymer casing,Non-metallic casing
+90,90_non_metals_other,False,contains,epoxy,plastic,Epoxy resin,Thermoset resin
+90,90_non_metals_other,False,contains,resin,plastic,Resin,Polymer resin
+90,90_non_metals_other,False,word,pvc,plastic,PVC,Polyvinyl chloride
+90,90_non_metals_other,False,word,pp,plastic,Polypropylene (PP),Polypropylene
+90,90_non_metals_other,False,word,pe,plastic,Polyethylene (PE),Polyethylene
+90,90_non_metals_other,False,word,abs,plastic,ABS,Acrylonitrile butadiene styrene
+90,90_non_metals_other,False,word,pa6,plastic,Polyamide 6 (PA6),Polyamide
+90,90_non_metals_other,False,contains,foam,insulation,Foam insulation,Insulating foam
+90,90_non_metals_other,False,contains,wood,non_metal,Wood,Organic non-metal
+90,90_non_metals_other,False,contains,paper,non_metal,Paper,Cellulose non-metal
+90,90_non_metals_other,False,word,oil,non_metal,Lubricating oil,Process oil

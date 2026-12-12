@@ -52,13 +52,9 @@ CLEAR = (InputDataError, UpstreamError, MemoryBudgetExceeded, SamplingError,
 
 def main(argv=None) -> int:
     """
-    Everything this needs is in `src/params_schema.py`.
-
-    NO ARGUMENTS, AND NOT BY OVERSIGHT. This project is run by pressing Run on
-    the numbered stages; a switch that only exists on a command line is a
-    switch the person running this never sees. `run.data_folder` says which
-    case and the case's own export says which scenarios, so there is nothing
-    left to be told.
+    Solve one or more cases and draw their figures. Reads `run.data_folder`
+    from `src/params_schema.py` when run with no arguments, or accepts one or
+    more case folder paths on the command line (`--quiet` suppresses the table).
     """
     try:
         params = current()
@@ -66,9 +62,16 @@ def main(argv=None) -> int:
         print(error, file=sys.stderr)
         return 1
 
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    show_table = '--quiet' not in raw_args
+    cli_cases = [arg for arg in raw_args if not arg.startswith('--')]
+    if cli_cases:
+        params.run.data_folder = '; '.join(cli_cases)
+
     # A RUN THAT NAMES SEVERAL CASES SOLVES ALL OF THEM, the same way a case
     # set up as scenarios is solved as all of them. See upstream.cases_to_run.
     asked_for = params.run.scenario
+    asked_resources = params.figures.resources
     cases = cases_to_run(params)
     for folder in cases:
         if not os.path.isdir(folder):
@@ -79,17 +82,15 @@ def main(argv=None) -> int:
     if len(cases) > 1:
         print(f'Cases     : {", ".join(os.path.basename(c) for c in cases)}')
 
+    from src import source as source_module
     for case_position, folder in enumerate(cases):
-        # PUT THE SCENARIO SETTING BACK FIRST. The loop below writes the
-        # current scenario into it, so after the first case it no longer holds
-        # what was configured -- it holds the last scenario that ran, and
-        # `scenarios_to_run` reads a non-blank setting as "only this one".
-        # Left out, a blank setting ran all four grades for the first case and
-        # then silently ran only the last of them for every case after it.
         params.run.scenario = asked_for
-        # Downstream reads run.data_folder, so point it at the current case --
-        # the same move the scenario loop already makes below.
         params.run.data_folder = folder
+        params.figures.resources = asked_resources
+        if not asked_resources and source_module.exists(folder):
+            case_res = source_module.read(folder, params).get('resources') or ()
+            if case_res:
+                params.figures.resources = case_res
         if len(cases) > 1:
             print(f'\n########## case {os.path.basename(folder)} '
                   f'({case_position + 1} of {len(cases)}) ##########')
@@ -104,7 +105,7 @@ def main(argv=None) -> int:
                 print(f'\n=== scenario {scenario}  ({position + 1} of '
                       f'{len(scenarios)}) ===')
             try:
-                solve_and_draw(folder, params, show_table=True)
+                solve_and_draw(folder, params, show_table=show_table)
             except CLEAR as error:
                 print(error, file=sys.stderr)
                 print(f'{scenario} failed; {len(scenarios) - position - 1} '

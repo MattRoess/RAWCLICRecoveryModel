@@ -143,11 +143,15 @@ def _mode(values: np.ndarray, bins: int = 64) -> np.ndarray:
 
 def summarise(run) -> pd.DataFrame:
     """
-    Mean, mode, median, spread and the percentile grid, per result row.
+    Mean, mode, median, spread, MCSE on mean/P2.5/P50/P97.5, split-half W1/IQR
+    convergence, and the 23-point percentile grid, per result row.
 
     Everything a downstream user needs to take a result further without
-    re-running: the central values, how wide it is, and the shape itself.
+    re-running: the central values, how wide it is, how tightly the Monte Carlo
+    sample itself has converged, and the shape itself.
     """
+    from src.sensitivity import mcse_diagnostics
+
     values = run.values
     summary = run.keys.copy()
     summary['mean'] = values.mean(axis=1)
@@ -156,6 +160,9 @@ def summarise(run) -> pd.DataFrame:
     for percentile, column in zip(PERCENTILES,
                               ('p2_5', 'p25', 'p50', 'p75', 'p97_5')):
         summary[column] = np.percentile(values, percentile, axis=1)
+    diag = mcse_diagnostics(values)
+    for col in ('mcse_mean', 'mcse_p2_5', 'mcse_p50', 'mcse_p97_5', 'split_half_w1_iqr'):
+        summary[col] = diag[col]
     # `p50` above is the median; it is repeated in the grid on purpose, so the
     # grid is a complete curve on its own rather than one with a hole in it.
     for percentile in GRID:
@@ -212,9 +219,10 @@ def _write_results(folder, params, draws: int, tables, run) -> int:
             print(f'    {note}')
     if report.get('conditioned'):
         survived = report['worst_ess']
-        print(f'Conditioned groups : {report["conditioned"]} -- every row\'s own '
-              f'range used, none discarded')
-        print(f'    worst effective sample: {survived:.1%} of {draws:,} draws')
+        yr_note = f' (year {report["worst_ess_year"]})' if report.get('worst_ess_year') else ''
+        print(f'Conditioned groups : {report["conditioned"]} -- exact rejection '
+              f'sampling (0% resampling duplicates)')
+        print(f'    worst acceptance rate : {survived:.1%}{yr_note}')
         if survived < 0.2:
             print('    THAT IS LOW. It means the measured ranges in that group '
                   'barely admit\n    a combination summing to 1, so they are close '
@@ -266,9 +274,14 @@ def _write_results(folder, params, draws: int, tables, run) -> int:
     # mass balance, every result row, and the coefficient table with its source
     # column, so the numbers and what produced them stay together.
     workbook = model.output_path('recovery_results.xlsx')
+    if tables and 'composition' in tables:
+        comp_for_report = tables['composition']
+    else:
+        comp_csv = os.path.join(folder, 'input_data', 'composition.csv')
+        comp_for_report = (pd.read_csv(comp_csv, keep_default_na=False, na_values=[])
+                           if os.path.isfile(comp_csv) else pd.DataFrame())
     sheets = write_workbook(workbook, params, run, merged, run.tcs,
-                            tables['composition'] if tables else pd.DataFrame(),
-                            case=folder)
+                            comp_for_report, case=folder)
     print(f'{workbook}: {len(sheets)} sheets -- {", ".join(sheets)}')
 
     written = draw_all(run, determined, params.figures.out_dir,
@@ -280,6 +293,11 @@ def _write_results(folder, params, draws: int, tables, run) -> int:
         print(f'{figure_path}')
 
     # The headline: how far the single-value answer sits from the mean.
+    if 'split_half_w1_iqr' in merged.columns:
+        active_w1 = merged.loc[merged['sd'] > 0, 'split_half_w1_iqr']
+        if len(active_w1):
+            print(f'\nMonte Carlo convergence (split-half W1 / IQR across {len(active_w1):,} uncertain rows):')
+            print(f'  median {float(active_w1.median()):.4f}, max {float(active_w1.max()):.4f}')
     comparable = merged[merged['deterministic'].notna() & (merged['mean'] > 0)]
     if len(comparable):
         gap = 100.0 * (comparable['deterministic'] - comparable['mean']) / comparable['mean']
@@ -298,11 +316,9 @@ def _write_results(folder, params, draws: int, tables, run) -> int:
 
 def main(argv=None) -> int:
     """
-    Everything this needs is in `src/params_schema.py`.
-
-    NO ARGUMENTS, AND NOT BY OVERSIGHT. This project is run by pressing Run on
-    the numbered stages; a switch that only exists on a command line is a
-    switch the person running this never sees.
+    Run the Monte Carlo for one or more cases. Reads `run.data_folder` from
+    `src/params_schema.py` when run with no arguments, or accepts one or more
+    case folder paths on the command line as a one-off override.
     """
     try:
         params = current()
@@ -310,13 +326,17 @@ def main(argv=None) -> int:
         print(error, file=sys.stderr)
         return 1
 
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    cli_cases = [arg for arg in raw_args if not arg.startswith('--')]
+    if cli_cases:
+        params.run.data_folder = '; '.join(cli_cases)
+
     if not params.monte_carlo.enabled:
         print('monte_carlo.enabled is False in src/params_schema.py. Nothing to do.')
         return 0
 
-    # A RUN THAT NAMES SEVERAL CASES RUNS ALL OF THEM, the same way a case set
-    # up as scenarios is run as all of them. See upstream.cases_to_run.
     asked_for = params.run.scenario
+    asked_resources = params.figures.resources
     cases = cases_to_run(params)
     for candidate in cases:
         if not os.path.isdir(candidate):
@@ -327,38 +347,25 @@ def main(argv=None) -> int:
         print(f'Cases     : '
               f'{", ".join(os.path.basename(c) for c in cases)}')
 
+    from src import source as source_module
     for case_position, folder in enumerate(cases):
-        # PUT THE SCENARIO SETTING BACK FIRST. The loop below writes the
-        # current scenario into it, so after the first case it no longer holds
-        # what was configured -- it holds the last scenario that ran, and
-        # `scenarios_to_run` reads a non-blank setting as "only this one".
-        # Left out, a blank setting ran all four grades for the first case and
-        # then silently ran only the last of them for every case after it.
         params.run.scenario = asked_for
-        # Downstream reads run.data_folder, so point it at the current case --
-        # the same move the scenario loop already makes below.
         params.run.data_folder = folder
+        params.figures.resources = asked_resources
         if len(cases) > 1:
             print(f'\n########## case {os.path.basename(folder)} '
                   f'({case_position + 1} of {len(cases)}) ##########')
 
-        # The case says how many draws it has (src/source.py); the setting is
-        # only the fallback for a case that does not.
-        from src import source as source_module
-        draws = source_module.read(folder, params)['draws'] \
-            if source_module.exists(folder) else params.data.draws
-        # A CASE SET UP AS SCENARIOS IS RUN AS ALL OF THEM. Each pass is its
-        # own solve, writing its own output_data/<scenario>/ and
-        # figures/<case>/<scenario>/.
-        #
-        # A FAILURE STOPS THE REST. Four cases at 200,000 draws is a long
-        # evening, and carrying on after one has failed buys a second failure
-        # rather than a result; the one that failed is named so the others can
-        # be run without it.
+        described = source_module.read(folder, params) if source_module.exists(folder) else {}
+        draws = described['draws'] if described else params.data.draws
+        if not asked_resources and described.get('resources'):
+            params.figures.resources = described['resources']
+
         scenarios = scenarios_to_run(params, folder)
         if len(scenarios) > 1:
             print(f'Scenarios : {", ".join(scenarios)}')
 
+        code = 0
         for position, scenario in enumerate(scenarios):
             params.run.scenario = scenario
             if len(scenarios) > 1:

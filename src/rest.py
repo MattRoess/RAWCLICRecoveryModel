@@ -302,11 +302,14 @@ ROLES = ('recovered', 'loss', 'handoff', 'intermediate')
 # parent of everything and so is never itself a target.
 KEYED_AT = ('component', 'material', 'element')
 
+# Every layer a coefficient's `Input_layer` may read from (optional column on
+# `processes`, supporting parent-skipping and same-layer refining).
+INPUT_LAYERS = ('product', 'component', 'material', 'element')
+
 # The `processes` columns that hold one of a fixed set of values. Same idea as
 # VOCABULARY in src/source.py, one table along: the case workbook turns these
-# into dropdowns. It matters most for `role`, which has no default -- a
-# misspelling stops the run, and a list you pick from cannot be misspelled.
-VOCABULARY = {'role': ROLES, 'keyed_at': KEYED_AT}
+# into dropdowns.
+VOCABULARY = {'role': ROLES, 'keyed_at': KEYED_AT, 'input_layer': INPUT_LAYERS}
 
 
 def flow_roles(case: str) -> dict[str, str]:

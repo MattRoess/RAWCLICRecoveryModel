@@ -1378,7 +1378,7 @@ def test_the_structure_diagram_states_each_endpoints_role():
     for flow, role in roles.items():
         if role == 'intermediate':
             continue
-        assert ROLE_LABEL[role] in drawn, (
+        assert any(ROLE_LABEL[role] in text for text in drawn), (
             f'{flow} is {role} and the diagram does not say so')
     assert 'intermediate' not in ' '.join(drawn), (
         'intermediate is on the diagram; the arrow already says it')
@@ -1387,7 +1387,7 @@ def test_the_structure_diagram_states_each_endpoints_role():
     plain = render(tcs, 'a_case')
     without = {text.get_text() for text in plain.axes[0].texts}
     plt.close(plain)
-    assert not ({ROLE_LABEL[r] for r in ROLE_LABEL} & without), (
+    assert not any(ROLE_LABEL[r] in text for r in ROLE_LABEL for text in without), (
         'a case with no roles got role lines anyway')
 
 

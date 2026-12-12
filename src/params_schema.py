@@ -38,6 +38,61 @@ THEMES = ('light', 'dark')
 ENGINES = ('optimized', 'LA')
 
 
+FORMAT_VERSION = 2
+
+
+def _local_db_if_present():
+    """Optional gitignored private overlay database, if created locally."""
+    candidate = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             'data', 'raw', 'database_local')
+    return candidate if os.path.isdir(candidate) else None
+
+
+def _load_studies() -> dict[str, dict]:
+    """Load study presets from `data/database/studies.csv` (+ optional local overlay)."""
+    from src.recovery_db import DEFAULT_DB_DIR, load_studies_dict
+    return load_studies_dict(db_dir=DEFAULT_DB_DIR, local_db=_local_db_if_present())
+
+
+def _default_data_folder() -> str:
+    """First configured study's folder from `studies.csv`, or template fallback."""
+    studies = _load_studies()
+    for name, cfg in studies.items():
+        if name != 'combined' and cfg.get('run.data_folder'):
+            return str(cfg['run.data_folder'])
+    return 'data/reference/template'
+
+
+def _default_variants() -> str:
+    """Default variant selection from `studies.csv` (never hardcoded in Python)."""
+    studies = _load_studies()
+    combined = studies.get('combined', {})
+    if combined.get('run.variants'):
+        return str(combined['run.variants'])
+    for cfg in studies.values():
+        if cfg.get('run.variants'):
+            return str(cfg['run.variants'])
+    return ''
+
+
+def _default_combine_cases() -> tuple[str, ...]:
+    """Default combined cases from `studies.csv` (`combined` row), if present."""
+    combined = _load_studies().get('combined', {})
+    raw = str(combined.get('run.data_folder', '')).strip()
+    return tuple(part.strip() for part in raw.split(';') if part.strip())
+
+
+def _default_combine_whole() -> str:
+    """Default combined title from `studies.csv` (`combined` row), if present."""
+    from src.recovery_db import DEFAULT_DB_DIR, read_studies
+    df = read_studies(db_dir=DEFAULT_DB_DIR, local_db=_local_db_if_present())
+    if not df.empty:
+        row = df[df['study_id'] == 'combined']
+        if not row.empty and str(row.iloc[0]['combine_title']).strip():
+            return str(row.iloc[0]['combine_title']).strip()
+    return 'Combined recovery streams'
+
+
 class ParameterError(ValueError):
     """Raised when the values below do not make sense together."""
 
@@ -93,10 +148,10 @@ class RunParams:
     #  Nothing else changes when you switch: each case carries its own data
     #  and its own coefficients in its own folder.
     # ******************************************************************
-    # One folder holding an `input_data/`, written from the project root, or
-    # several separated by semicolons.
-    # SAFE TO CHANGE: yes -- this is the setting that changes on most runs.
-    data_folder: str = 'data/tractionmotor'
+    # One case folder holding an `input_data/`, written from the project root,
+    # or several separated by semicolons. Default comes from `data/database/studies.csv`.
+    # SAFE TO CHANGE: yes -- or pass case folder(s) directly to stages 01-03.
+    data_folder: str = field(default_factory=_default_data_folder)
 
     # WHICH SCENARIO TO RUN.  Blank runs every scenario the case declares.
     #
@@ -175,36 +230,10 @@ class RunParams:
     engine: str = 'optimized'
 
     # WHICH VERSION OF THE COEFFICIENTS TO USE, where a case offers more than one.
-    # Added 2026-10-08. A case can hold several versions of some of its
-    # coefficients in the SAME workbook -- rows tagged in the `variant` column
-    # of `TCs` and `TCs_improved` -- and this setting picks one of each:
-    #
-    #     tc_set          which set of coefficients drives the recovery
-    #         own   your own numbers (the report's Table 2 for the
-    #               hydrometallurgical road); where you have none -- pyrometallurgy,
-    #               direct recycling, the split between roads, sodium -- the
-    #               paper's REC numbers are borrowed and the tags say so
-    #         BAU   the paper's business-as-usual numbers throughout
-    #         REC   the paper's recovery scenario (EU targets met on time)
-    #
-    #     sodium_route    how sodium-ion cells are treated
-    #         mechanical          mechanical treatment only, as in the paper
-    #         mechanical_direct   part of the cells goes to direct recycling
-    #                             instead (prepared, placeholder numbers)
-    #
-    # Several are separated by semicolons, exactly as `data_folder` is:
-    #     variants = 'tc_set=REC; sodium_route=mechanical'
-    #
-    # A case that offers none of these ignores this setting, so the electronics
-    # and traction motor cases are not affected. A case that offers a choice this
-    # setting does not make is REFUSED, naming what it offers: a silent default
-    # would give an answer that looks like any other.
-    #
-    # Results of different choices are written to different folders -- the
-    # choice is part of the path, like the scenario -- so a REC run never
-    # overwrites an `own` run.
+    # Format: `<name>=<choice>` separated by semicolons. Default comes from
+    # `data/database/studies.csv`; cases offering no variants ignore it.
     # SAFE TO CHANGE: yes -- it must name a choice the case offers.
-    variants: str = 'tc_set=own; sodium_route=mechanical'
+    variants: str = field(default_factory=_default_variants)
 
     # THE MASS UNIT THIS PROJECT WORKS IN.
     # Every inflow is converted into this on load, from whatever its own file
@@ -280,19 +309,11 @@ class DataParams:
     # SAFE TO CHANGE: yes -- it must point at the RAWCLICStockAndFlow checkout.
     upstream_root: str = '../RAWCLICStockAndFlow'
 
-    # BY CASE (`upstream_dir` in source.csv).
-    # WHERE THE PER-CHILD INFLOW DRAWS ARE, under `upstream_root`.
-    # One `.npy` per child per flow, each of shape (draws, years), in kt.
-    # The scenario named in `run.scenario` is appended to this path.
-    #
-    # These are written by a year-sliced export step in the upstream stage --
-    # built for 04_02, to be mirrored for the others. Recomputing them here
-    # would mean duplicating that stage's segment splitting and draw pairing,
-    # and that pipeline's own header records three separate occasions where a
-    # stage reconstructed another stage's numbers and diverged silently.
-    # Read the real draws; do not re-derive them.
-    # SAFE TO CHANGE: yes -- but prefer saying it in the case's source.csv.
-    inflow_draws_dir: str = 'data/processed/element_draws'
+    # BY CASE (`upstream_dir` in the case's `source` sheet).
+    # Relative path under `upstream_root` holding per-child `.npy` inflow draws.
+    # Leave blank here and declare per case in `source` (or omit for local CSV cases).
+    # SAFE TO CHANGE: yes -- prefer declaring it in the case's own `source` sheet.
+    inflow_draws_dir: str = ''
 
     # HOW MANY OF THE DRAWS TO USE.  The upstream arrays hold 200,000.
     # Lower this while developing: the memory arithmetic in
@@ -313,21 +334,15 @@ class DataParams:
     # SAFE TO CHANGE: yes. One of 'collected', 'outflow', 'inflow'.
     upstream_flow: str = 'collected'
 
-    # BY CASE (`product` in source.csv).
-    # WHAT THE PRODUCT IS CALLED, at Layer 1.
-    # Whatever the upstream item is: 'BEV', 'PVPanel', 'Battery'. It is the
-    # parent every composition share is a share OF, and it appears in the
-    # output rows, so it should read as the thing being recycled.
-    # SAFE TO CHANGE: yes -- it is a label, and nothing matches on it.
-    product: str = 'BEV'
+    # BY CASE (`product` in the case's `source` sheet, or `Substance_main_parent`
+    # in local `inputs.csv`). Leave blank here so no product name is hardcoded.
+    # SAFE TO CHANGE: yes -- prefer declaring it in the case's own `source` sheet.
+    product: str = ''
 
-    # BY CASE (`inflow_flow_id` in source.csv).
-    # WHAT THE INFLOW FLOW IS CALLED.
-    # The flow the upstream mass arrives in, and therefore the one the first
-    # process reads from. It must match the Input_FlowID of the first row in
-    # processes.csv.
-    # SAFE TO CHANGE: yes, together with processes.csv.
-    inflow_flow_id: str = 'F_collected'
+    # BY CASE (`inflow_flow_id` in the case's `source` sheet, or `Stock/Flow ID`
+    # in local `inputs.csv`). Leave blank here so no flow name is hardcoded.
+    # SAFE TO CHANGE: yes -- prefer declaring it in the case's own `source` sheet.
+    inflow_flow_id: str = ''
 
     # BY CASE (`material_suffix` in source.csv). Used only where the upstream
     # child is an ELEMENT; a case whose children are already materials leaves
@@ -350,20 +365,10 @@ class DataParams:
     # SAFE TO CHANGE: yes, together with the upstream export.
     group_marker: str = '__domain__'
 
-    # BY CASE (`groups` in source.csv, semicolon-separated).
-    # WHICH GROUPS TO IMPORT.  Empty means all of them.
-    #
-    # Narrowing this is the honest way to start: every domain kept is a set of
-    # element yields somebody has to supply, and a study of wiring and motors
-    # that is properly sourced is worth more than one covering everything on
-    # guesses.
-    #
-    # The shares are recomputed over whatever is kept, so a restricted run is a
-    # self-contained study of those domains rather than a full one with holes in
-    # it. What it is NOT is a recovery rate for vehicle electronics as a whole --
-    # the domains left out are simply not in the answer.
-    # SAFE TO CHANGE: yes. Names must match upstream: Wiring, Motors, PCB, Sensors.
-    groups: tuple[str, ...] = ('Wiring', 'Motors')
+    # BY CASE (`groups` in the case's `source` sheet, semicolon-separated).
+    # Empty means all groups present in the data.
+    # SAFE TO CHANGE: yes -- prefer declaring it in the case's own `source` sheet.
+    groups: tuple[str, ...] = ()
 
 
 @dataclass
@@ -499,35 +504,12 @@ class FigureParams:
     # format, which multiplies quickly -- set to False for the total only.
     element_figures: bool = True
 
-    # WHICH RESOURCES THE FIGURES COVER.  Empty means every one the case
-    # resolves. Name a few to focus: ('copper',) draws only copper on
-    # fate.png, account_<r>.png, fleet_<r>.png and the per-resource
-    # densities.
-    #
-    # It narrows what is DRAWN and never what is solved. Every resource stays
-    # in recovery_results.xlsx and monte_carlo_summary.csv whatever this says,
-    # so nothing is lost by focusing -- which is the point: the boards case
-    # resolves twenty-odd elements and a reader usually wants two.
-    # SAFE TO CHANGE: yes. A name that no case has is ignored rather than
-    # silently producing an empty figure.
-    #
-    # 2026-09-17: nickel, cobalt and lithium joined copper when the battery
-    # case arrived. Both spellings of copper are listed because the cases do
-    # not agree on it -- wiring resolves MATERIALS and calls it `copper`,
-    # boards and the battery resolve ELEMENTS and call it `Cu`. The other
-    # three are elements everywhere, so one spelling each.
-    #
-    # 2026-09-25: the rare earths and the other motor materials joined it. Until
-    # the mixed-depth fix this list matched nothing in the traction motor case
-    # -- it resolves copper at the MATERIAL layer and the figures only looked at
-    # the element layer -- so `chosen` fell back to "everything it can see",
-    # which was the four rare earths and nothing else. With the fix 'copper'
-    # matches, and a list of five would have narrowed the figures to copper
-    # alone and dropped the rare earths. Both belong in this study, so both are
-    # named.
-    resources: tuple[str, ...] = ('copper', 'Cu', 'Ni', 'Co', 'Li',
-                                  'Nd', 'Pr', 'Dy', 'Tb',
-                                  'aluminium', 'steel', 'lamination')
+    # WHICH RESOURCES THE FIGURES COVER. Empty means use the case's own
+    # `resources` setting in its `source` sheet (or study definition in
+    # `data/database/studies.csv`), or every resource the case resolves ordered
+    # metals-first via `data/database/materials.csv`.
+    # SAFE TO CHANGE: yes -- leave empty to avoid hardcoding resource names.
+    resources: tuple[str, ...] = ()
 
     def enabled(self) -> list[str]:
         """The formats switched on above, in a fixed order. Not a setting."""
@@ -551,77 +533,22 @@ class CombineParams:
     the sum of two intervals -- which would be wider than any world.
     """
 
-    # WHICH CASES ARE ADDED. Any number; battery packs and drivetrains join by
-    # being listed here once they have a case folder of their own.
-    # SAFE TO CHANGE: yes. A folder that does not exist is named and refused.
-    #
-    # THE BATTERY IS FIVE CASES, one per chemistry (2026-10-09; `data/battery`, the
-    # one blended case, is no longer here: its input check refuses S2 and S3, which
-    # carry the sodium cells). A case that does not have the scenario of a pass --
-    # sodium has no S1, solid-state has neither S1 nor S2 -- is left out of that
-    # pass with a line saying so, so the three scenarios add three, four and five
-    # battery cases in turn.
-    # THE FIRST CASE LISTED THAT HAS SCENARIOS DECIDES WHICH PASSES ARE MADE, so
-    # the one that has all of them (LFP) comes first of the battery cases. Put
-    # sodium first and S1 is not run.
-    cases: tuple[str, ...] = ('data/bev_electronics_wiring',
-                              'data/bev_electronics_boards',
-                              'data/battery_lfp',
-                              'data/battery_lmfp',
-                              'data/battery_nmc_high',
-                              'data/battery_sodium',
-                              'data/battery_solid_state',
-                              'data/tractionmotor')
+    # WHICH CASES ARE ADDED. Default comes from `data/database/studies.csv`
+    # (`combined` row) so no case paths are hardcoded in Python.
+    # SAFE TO CHANGE: yes -- edit `studies.csv` or set here.
+    cases: tuple[str, ...] = field(default_factory=_default_combine_cases)
 
-    # ******************************************************************
-    #  WHICH METALS ARE DRAWN.  Every one of them, every time 04 is run:
-    #  four metals x three scenarios is twelve sets of figures from one
-    #  press of Run. Add a metal by adding a line.
-    #
-    #      'how a reader says it': ('every spelling the data uses',)
-    #
-    #  THE SPELLINGS ARE A LIST BECAUSE THE CASES DISAGREE. Wiring resolves
-    #  MATERIALS and calls it `copper`; boards and the battery resolve
-    #  ELEMENTS and call it `Cu`. They are the same metal and this is the
-    #  only place that says so -- every spelling is looked for in every
-    #  case, and whichever one that case has is the one used. Nickel,
-    #  cobalt and lithium are elements everywhere, so one spelling each.
-    #
-    #  The label is what the figures are titled and named with, so
-    #  `nickel` gives nickel_combined.png and the rest of its set.
-    #
-    #  SAFE TO CHANGE: yes. A case with none of a metal's spellings is
-    #  reported as contributing nothing rather than silently counting zero.
-    # ******************************************************************
-    #
-    #  THE RARE EARTHS JOINED ON 2026-09-29, when the traction motor case
-    #  did. They were left out while there were FOUR traction cases, because
-    #  those were competing routes for the same motors and adding them would
-    #  have counted one fleet four times. There is one traction case now --
-    #  both roads inside it, split at the review's step 2 -- so it adds like
-    #  any other part of the car.
-    #
-    #  Nd and Dy are in the BOARDS case too, as sensor and actuator magnets.
-    #  That is not a double count: a sensor magnet and a traction magnet are
-    #  different components of the same vehicle, which is the same reason
-    #  wiring copper and board copper are added.
-    resources: dict[str, tuple[str, ...]] = field(default_factory=lambda: {
-        'copper':       ('copper', 'Cu'),
-        'nickel':       ('Ni',),
-        'cobalt':       ('Co',),
-        'lithium':      ('Li',),
-        'neodymium':    ('Nd',),
-        'praseodymium': ('Pr',),
-        'dysprosium':   ('Dy',),
-        'terbium':      ('Tb',),
-    })
+    # WHICH RESOURCES ARE DRAWN ACROSS CASES (`{canonical_name: (spellings, ...)}`).
+    # Empty by default: `05_combine_cases.py` automatically resolves canonical
+    # metal groups and all synonymous spellings from `data/database/materials.csv`
+    # (filtered to `studies.csv` `combined.resources` when listed).
+    # SAFE TO CHANGE: yes -- leave empty to drive purely from the database.
+    resources: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
-    # What the combined streams are called together, for the title.
-    # Updated 2026-09-17 when the battery joined `cases`: the figures were
-    # still titled 'BEV electronics' while drawing the battery's components
-    # alongside them.
+    # Plain-English title for the combined streams. Default comes from
+    # `data/database/studies.csv` (`combined` row).
     # SAFE TO CHANGE: yes.
-    whole: str = 'BEV electronics, battery and traction motor'
+    whole: str = field(default_factory=_default_combine_whole)
 
     # WHERE THE COMBINED FIGURE GOES. Not any one case's folder: it belongs to
     # none of them.
@@ -747,84 +674,10 @@ class Params:
 # the electronics, 04_03 the traction motors, 04_04 the batteries.
 STUDY_VARIABLE = 'RECOVERY_STUDY'
 
-STUDIES: dict[str, dict] = {
-    'electronics': {
-        'run.data_folder': ('data/bev_electronics_wiring; '
-                            'data/bev_electronics_boards'),
-        'run.scenario': '',
-        'figures.resources': ('copper', 'alalloy', 'fealloy',
-                              'Ag', 'Au', 'Pd', 'Cu', 'Ni'),
-    },
-    'tractionmotors': {
-        # ⚠️ ONE CASE, ONE ANSWER. `data/tractionmotor` runs BOTH
-        # roads at once: motors that are removed are disassembled, motors that
-        # are not stay in the hulk and are shredded with it. There used to be
-        # four cases, each sending 100% of the motors one way, which meant four
-        # of every figure and no single answer to read.
-        #
-        # THE MIXTURE IS NOT A DIAL. The split is the review's own step 2,
-        # "Motor removal from vehicle", 0.85 | 0.93 | 0.98 at 2030. Nobody
-        # chose it. An earlier version had an invented share above a chain that
-        # already applied step 2, which counted removal twice.
-        #
-        # The pure routes are still reachable: pin `removal` in
-        # `tools/build_tractionmotor_case.py` to (1,1,1) for disassembly only
-        # or (0,0,0) for shredder only, and rebuild.
-        'run.data_folder': 'data/tractionmotor',
-        # ⚠️ NO SCENARIO, AND SO NO SCENARIO FOLDER. This used to say `mix`,
-        # which put every output one level deeper -- `figures/tractionmotor/
-        # mix/`, `output_data/mix/` -- a folder with exactly one thing in it
-        # that had to be opened before anything could be read. Said on
-        # 2026-09-29: *"why is there a folder tractionmotor/mix. NO MIX."*
-        #
-        # THE GRADE IS STILL `mix`. The case's own source table carries
-        # `scenario_alias = *=mix`, so whatever scenario name is asked for, the
-        # draws read are `traction_recovery_draws/mix` -- the magnet grade
-        # drawn per draw, which is what a fleet is. Blank here means the case
-        # has no scenario DIMENSION, one pass, output at the top of its folder.
-        # That is exactly how the electronics cases work, with `*=BAU`.
-        #
-        # Running all four grades would be four times the folders and four
-        # times the figures for one narrow question, and Nd and Pr are
-        # BYTE-IDENTICAL across SH, UH and EH -- the workbook's didymium range
-        # applies to all three -- so only Dy and Tb differ at all. To ask the
-        # pinned-grade question (what if only EH is feasible, because of
-        # China), change the alias in `tools/build_tractionmotor_case.py` to
-        # `*=EH` and rebuild.
-        'run.scenario': '',
-        # ⚠️ THE MAGNET, ITS ELEMENTS, AND COPPER. Those are what this study is
-        # about, said more than once and finally written down as DECISIONS 29.
-        # Naming all nine resources here weighted aluminium, steel and
-        # lamination the same as neodymium, which is not the question: the
-        # bulk metals come back either way, and what the route decides is the
-        # magnet and the copper.
-        #
-        # The bulk metals are NOT gone. `spread`, `spread_last_year`,
-        # `mode_vs_mean` and the whole-case Sankey read every resource whatever
-        # this says, so they still carry all nine -- which is the handful of
-        # figures about the rest that was asked for.
-        'figures.resources': ('magnet', 'Nd', 'Pr', 'Dy', 'Tb', 'copper'),
-    },
-    'batteries': {
-        # ⚠️ ONE CASE PER CHEMISTRY, from 2026-10-08. A recycler treats a lithium iron
-        # phosphate cell, a nickel-manganese-cobalt cell and a sodium-ion cell differently,
-        # so each has its own case with its own roads -- see tools/build_battery_cases.py
-        # and documentation/BATTERY_ROUTES.md. Each reads its chemistry's own export, and
-        # each runs the scenarios that chemistry exists in: LFP, LMFP and NMC in S1, S2 and
-        # S3, sodium in S2 and S3, solid-state in S3 only.
-        #
-        # `data/battery`, the one blended case, is NOT here. It is untouched and can still
-        # be run by naming it in `run.data_folder`; it reads the summed export.
-        #
-        # WHICH VERSION OF THE COEFFICIENTS (own, BAU or REC) and which road for sodium is
-        # `run.variants`, one setting for the whole study. It is NOT set here, so it is
-        # visible in one place.
-        'run.data_folder': ('data/battery_lfp; data/battery_lmfp; data/battery_nmc_high; '
-                            'data/battery_sodium; data/battery_solid_state'),
-        'run.scenario': '',          # blank: every scenario each case exports
-        'figures.resources': ('Cu', 'Ni', 'Co', 'Li'),
-    },
-}
+# Loaded dynamically from `data/database/studies.csv` (and optional gitignored
+# `data/raw/database_local/studies.csv`), so adding or editing a study requires
+# zero edits to Python code.
+STUDIES: dict[str, dict] = _load_studies()
 
 
 class StudyError(ValueError):
@@ -908,24 +761,41 @@ def draws_path(params: Params) -> str:
 
 
 def data_status(params: Params) -> str:
-    """One plain-language line on whether the upstream draws are actually there."""
+    """One plain-language summary of where the active case's inflow data lives."""
     import glob
-    import os
+    from src import source as source_module
 
-    path = draws_path(params)
+    folders = [p.strip() for p in params.run.data_folder.split(';') if p.strip()]
+    first = folders[0] if folders else ''
+    if first and os.path.isdir(first) and not source_module.is_upstream(first, params):
+        inp = os.path.join(first, 'input_data', 'inputs.csv')
+        comp = os.path.join(first, 'input_data', 'composition.csv')
+        status = 'ready' if (os.path.isfile(inp) and os.path.isfile(comp)) else 'incomplete'
+        return f'{first}/input_data (local CSV/Excel case: {status})'
+
+    if first and os.path.isdir(first) and source_module.exists(first):
+        from src import upstream
+        try:
+            path = upstream.source_dirs(params, first)[0]
+        except Exception:
+            path = draws_path(params)
+    else:
+        path = draws_path(params)
+
     if not os.path.isdir(path):
         return (f'{path}\n'
-                f'      NOT FOUND. The Monte Carlo has nothing to read. See the comment\n'
-                f'      above inflow_draws_dir in src/params_schema.py -- these arrays are\n'
-                f'      written by stage 04_02 upstream, which does not persist them yet.')
+                f'      NOT FOUND. Check `upstream_dir` in the case\'s `source` sheet '
+                f'(or set `input_mode = local` for a CSV/Excel case).')
 
-    # The arrays sit one level down, under the flow: <scenario>/<flow>/*.npy.
     arrays = glob.glob(os.path.join(path, '*', '*.npy'))
     if not arrays:
         return f'{path}\n      found, but holds no .npy arrays.'
 
     import numpy as np
     years_path = os.path.join(path, 'years.npy')
+    if not os.path.exists(years_path):
+        nested = glob.glob(os.path.join(path, '*', 'years.npy'))
+        years_path = nested[0] if nested else years_path
     years = np.load(years_path).tolist() if os.path.exists(years_path) else '?'
     flows = sorted(d for d in os.listdir(path) if os.path.isdir(os.path.join(path, d)))
     return (f'{path}\n      {len(arrays)} arrays, years {years}, '

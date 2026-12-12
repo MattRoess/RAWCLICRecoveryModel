@@ -54,7 +54,7 @@ class InputDataFormat:
     # table with ranges and one without both load. See documentation/
     # DESIGN_tc_table.md section 2 and src/sampling.py.
     uncertainty_columns = ['value_min', 'value_max', 'is_residual',
-                           'process', 'technology']
+                           'tc_type', 'process', 'technology']
 
     dtypes = {
             'Stock/Flow ID': str,
@@ -148,10 +148,11 @@ class RecoveryModelOptimized:
         # fractions and carry no unit. Done here, before anything is joined, so
         # that every number after this point is in one unit -- the model
         # multiplies fractions and would otherwise never notice.
-        from src.params_schema import Params
+        from src.params_schema import current as _current_params
         from src.units import convert_inflows
+        _params = _current_params()
         wanted_unit = (self._unit_override if self._unit_override is not None
-                       else Params().run.working_unit)
+                       else _params.run.working_unit)
         inflows_df, self.unit_note = convert_inflows(inflows_df, wanted_unit)
         self.working_unit = wanted_unit
 
@@ -171,9 +172,10 @@ class RecoveryModelOptimized:
             # the TCs_improved one. A case without that sheet gets exactly what
             # it always got. Both engines already select their rows by year, so
             # nothing below this line knows the difference.
-            tcs_df = case_tables.coefficients(
-                self.data_folder,
-                sorted(inflows_df['Year'].dropna().unique()))
+            inflow_years = (sorted(inflows_df['Year'].dropna().unique())
+                            if 'Year' in inflows_df.columns else [])
+            tcs_df = case_tables.coefficients(self.data_folder, inflow_years,
+                                              params=_params)
         tcs_df = tcs_df.copy()
 
         # Real composition data is incomplete: the copper in a wire is often
@@ -209,18 +211,16 @@ class RecoveryModelOptimized:
         # What this run covers. inputs.csv is the defining basis for which
         # years, scenarios, locations and additionalSpecifications exist; the
         # settings then narrow that down.
-        from src.params_schema import Params
-
         # Blank means every year in the file; a single year or a '2030-2050'
         # range narrows it (src/params_schema.py).
         wanted_years = (self._years_override if self._years_override is not None
-                        else Params().run.years)
+                        else _params.run.years)
         years = chosen_years(inflows_df, wanted_years)
 
         # One run is one scenario. This used to sweep every scenario in the
         # file, writing each one's output over the last one's.
         wanted = (self._scenario_override if self._scenario_override is not None
-                  else Params().run.scenario)
+                  else _params.run.scenario)
         self.scenario = chosen_scenario(inflows_df, wanted)
         scenarios = [self.scenario]
         locations = inflows_df['Location'].unique() if 'Location' in inflows_df.columns else [None]

@@ -34,24 +34,72 @@ matplotlib.use('Agg')
 matplotlib.rcParams['svg.fonttype'] = 'none'
 matplotlib.rcParams['pdf.fonttype'] = 42
 
-import matplotlib.pyplot as plt  # noqa: E402  (after the backend is fixed)
+from pathlib import Path
+from matplotlib import font_manager
 
-# Colour-blind-safe qualitative palette, cycled per node.
-PALETTE = ['#4C78A8', '#F58518', '#54A24B', '#E45756', '#72B7B2',
-           '#B279A2', '#EECA3B', '#9D755D', '#BAB0AC']
+# Register bundled Luciole readability fonts (CC BY 4.0) so every figure uses
+# Luciole without relying on system font installation.
+_FONT_DIR = Path(__file__).resolve().parent.parent / 'fonts' / 'Luciole'
+if _FONT_DIR.is_dir():
+    for _ttf in sorted(_FONT_DIR.glob('*.ttf')):
+        try:
+            font_manager.fontManager.addfont(str(_ttf))
+        except Exception:
+            pass
+    matplotlib.rcParams['font.family'] = 'Luciole'
+    matplotlib.rcParams['font.sans-serif'] = ['Luciole']
+    matplotlib.rcParams['mathtext.fontset'] = 'custom'
+    matplotlib.rcParams['mathtext.rm'] = 'Luciole'
+    matplotlib.rcParams['mathtext.bf'] = 'Luciole:bold'
+    matplotlib.rcParams['mathtext.it'] = 'Luciole'
 
-MONO = ['DejaVu Sans Mono', 'Menlo', 'monospace']
+import matplotlib.pyplot as plt  # noqa: E402  (after the backend & font are fixed)
+
+# Verified colour-blind-safe qualitative palette (USWDS Grade 60 primary tones
+# + Okabe-Ito accents; every pair passes FigureTests CAM02-UCS normal >= 21
+# and protan/deutan/tritan CVD >= 10.5).
+PALETTE = ['#005ea2', '#e69f00', '#146947', '#a72f10', '#56b4e9', '#cc79a7']
+
+# USWDS Grade 60 opaque box header bands (all >= 4.5:1 contrast with white text)
+# and matching light tinted box bodies (< 1.5:1 from white; dark ink text).
+USWDS_BANDS = {
+    'inflow': '#005ea2',
+    'intermediate': '#005ea2',
+    'recovered': '#146947',
+    'loss': '#a72f10',
+    'handoff': '#5c5c5c',
+}
+USWDS_TINTS = {
+    'inflow': '#f0f5fa',
+    'intermediate': '#f0f5fa',
+    'recovered': '#eef6f1',
+    'loss': '#fbf1ee',
+    'handoff': '#f4f4f5',
+}
+
+MONO = ['Luciole', 'sans-serif']
 
 # A rasterised figure cannot follow prefers-color-scheme the way the old
 # hand-written SVG did, so the scheme is chosen when the figure is drawn.
+# All light-theme text colours exceed WCAG AA (>= 7.0 : 1) on white and tints.
 THEMES = {
-    'light': dict(bg='#ffffff', title='#111827', sub='#6b7280', node='#111827',
-                  edge='#4b5563', meta='#6b7280', tc='#374151',
-                  box='#f9fafb', box_line='#d1d5db', arrow='#9ca3af', rule='#e5e7eb'),
-    'dark': dict(bg='#0b0f19', title='#f3f4f6', sub='#9ca3af', node='#f3f4f6',
-                 edge='#9ca3af', meta='#9ca3af', tc='#d1d5db',
-                 box='#111827', box_line='#374151', arrow='#6b7280', rule='#1f2937'),
+    'light': dict(bg='#ffffff', title='#111111', sub='#333333', node='#111111',
+                  edge='#222222', meta='#333333', tc='#222222',
+                  box='#f5f5f5', box_line='#757575', arrow='#222222', rule='#e0e0e0'),
+    'dark': dict(bg='#111111', title='#f5f5f5', sub='#d4d4d4', node='#f5f5f5',
+                 edge='#e5e5e5', meta='#d4d4d4', tc='#e5e5e5',
+                 box='#1c1c1c', box_line='#666666', arrow='#d4d4d4', rule='#2e2e2e'),
 }
+
+
+def plain_label(raw_name: str, scope: str = '', local_db=None) -> str:
+    """
+    Plain-English display label from `data/database/translations.csv` (plus
+    optional `local_db`), guaranteed free of underscores or raw code casing.
+    """
+    from src.recovery_db import translate
+    text = translate(str(raw_name or ''), scope=scope, local_db=local_db)
+    return text.replace('_', ' ').strip() or str(raw_name or '')
 
 
 def canvas(width: float, height: float, theme: str):
@@ -177,6 +225,7 @@ def write(figure, out_dir: str, stem: str, formats, dpi: int,
     for fmt in formats:
         path = os.path.join(out_dir, f'{stem}.{fmt}')
         figure.savefig(path, format=fmt, dpi=dpi,
+                       bbox_inches='tight', pad_inches=0.14,
                        facecolor=figure.get_facecolor(), edgecolor='none')
         written.append(path)
     return written
@@ -306,7 +355,7 @@ def chart(width: float, height: float, theme: str, rows: int = 1, columns: int =
             panel.spines[side].set_visible(False)
         for side in ('left', 'bottom'):
             panel.spines[side].set_color(colours['box_line'])
-        panel.tick_params(colors=colours['meta'], labelsize=8)
+        panel.tick_params(colors=colours['meta'], labelsize=9)
         panel.grid(True, axis='y', color=colours['rule'], linewidth=0.7, alpha=0.9)
         panel.set_axisbelow(True)
 

@@ -56,19 +56,20 @@ CLEAR = (InputDataError, UpstreamError, MemoryBudgetExceeded, SamplingError,
 
 def main(argv=None) -> int:
     """
-    Everything this needs is in `src/params_schema.py`.
-
-    NO ARGUMENTS, AND NOT BY OVERSIGHT. This project is run by pressing Run on
-    the numbered stages; a switch that only exists on a command line is a
-    switch the person running this never sees. `run.data_folder` says which
-    case and the case's own export says which scenarios, so there is nothing
-    left to be told.
+    Validate one or more cases. Reads `run.data_folder` from
+    `src/params_schema.py` when run with no arguments, or accepts one or more
+    case folder paths on the command line as a one-off override.
     """
     try:
         params = current()
     except ParameterError as error:
         print(error, file=sys.stderr)
         return 1
+
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    cli_cases = [arg for arg in raw_args if not arg.startswith('--')]
+    if cli_cases:
+        params.run.data_folder = '; '.join(cli_cases)
 
     # A RUN THAT NAMES SEVERAL CASES CHECKS ALL OF THEM, the same way a case
     # set up as scenarios is checked as all of them. See upstream.cases_to_run.

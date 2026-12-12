@@ -16,16 +16,20 @@ the thing that produced them cannot drift apart.
 
 THE SHEETS
 ----------
-    Overview      what produced this run -- case, years, draws, seed, unit
-    Recovered     the headline: mass recovered per element per year, with the
-                  95% interval and how far the deterministic run sits from it
-    By flow       where the mass ended up, per flow and year
-    Mass balance  what entered against what left, per year
-    Distribution  every result row: mean, mode, sd, the reported percentiles,
-                  and a 23-point percentile grid -- the shape itself, in a form
-                  something else can read back and sample from
-    Coefficients  the TC table as used, including the `source` column
-    Composition   what upstream handed over, for the years in this run
+    Overview       what produced this run -- case, years, draws, seed, unit
+    Recovered      the headline: mass recovered per resource per year (metals
+                   first), separating separately recovered vs retained in alloy,
+                   with the 95% interval and how far deterministic sits from mean
+    Material fate  complete terminal fate per resource (separately recovered,
+                   retained in alloy, total circular, handed off, lost)
+    Contributions  which terminal flows contributed to each recovered total,
+                   tagged by tc_type (recovery vs retention)
+    By flow        where the mass ended up, per flow and year
+    Mass balance   what entered against what left, per year
+    Distribution   every result row: mean, mode, sd, reported percentiles,
+                   MCSE, convergence, and a 23-point percentile grid
+    Coefficients   the TC table as used, including the `source` and `tc_type`
+    Composition    what upstream handed over, for the years in this run
 
 The `source` column is carried into Coefficients on purpose. A recovery number
 computed from placeholders and one computed from measurements look identical in
@@ -66,25 +70,191 @@ def _shallowest(frame: pd.DataFrame, column: str = 'mean') -> float:
     return float(frame[depth == depth.min()][column].sum())
 
 
-def overview(params, run) -> pd.DataFrame:
+def _case_local_db(case: str):
+    """Optional `local_db` overlay path declared in the case's `source` sheet."""
+    if not case:
+        return None
+    from src import source as source_module
+    if not source_module.exists(case):
+        return None
+    try:
+        return source_module.read(case).get('local_db') or None
+    except Exception:
+        return None
+
+
+def _leaf_rows(frame: pd.DataFrame) -> pd.DataFrame:
+    """
+    Keep only leaf rows within each `(Year, Stock/Flow ID)` so nested parent
+    and child rows are never double-counted when totalling fates across layers.
+    """
+    if frame.empty:
+        return frame
+    layers = [c for c in LAYERS if c in frame.columns]
+    if not layers:
+        return frame
+
+    group_cols = ['Stock/Flow ID']
+    if 'Year' in frame.columns:
+        group_cols = ['Year', 'Stock/Flow ID']
+
+    keep_indices = []
+    for _, grp in frame.groupby(group_cols, dropna=False, sort=False):
+        paths = [
+            tuple(str(v).strip() for v in vals if str(v).strip())
+            for vals in grp[layers].itertuples(index=False, name=None)
+        ]
+        parent_prefixes: set[tuple[str, ...]] = set()
+        for path in paths:
+            for k in range(1, len(path)):
+                parent_prefixes.add(path[:k])
+        for idx, path in zip(grp.index, paths):
+            if path and path not in parent_prefixes:
+                keep_indices.append(idx)
+    return frame.loc[keep_indices]
+
+
+def _resolve_tc_type_map(
+    tcs: pd.DataFrame,
+    case: str,
+    local_db=None,
+) -> tuple[dict[tuple[str, str], str], dict[str, dict], object, object]:
+    """
+    Build a `(Output_FlowID, target_key) -> tc_type` lookup combining explicit
+    `tc_type` cells in `tcs`, `processes` metadata, and the UNEP (2013) Metal
+    Wheel (`metal_wheel.csv`).
+    """
+    from src import case_tables
+    from src.recovery_db import (
+        canonical_stream_name,
+        infer_tc_type,
+        read_material_rules,
+        read_metal_wheel,
+    )
+
+    rules = read_material_rules(local_db=local_db)
+    wheel = read_metal_wheel(local_db=local_db)
+
+    flow_meta: dict[str, dict] = {}
+    if case and case_tables.exists(case, 'processes'):
+        try:
+            procs = case_tables.read(case, 'processes')
+            for _, prow in procs.iterrows():
+                out_f = str(prow.get('Output_FlowID', '')).strip()
+                if out_f:
+                    flow_meta[out_f] = {
+                        'process': str(prow.get('process', '')).strip(),
+                        'technology': str(prow.get('technology', '')).strip(),
+                        'role': str(prow.get('role', '')).strip(),
+                        'keyed_at': str(prow.get('keyed_at', '')).strip(),
+                        'carrier_system': str(prow.get('carrier_system', '')).strip(),
+                    }
+        except Exception:
+            flow_meta = {}
+
+    tc_types: dict[tuple[str, str], str] = {}
+    if tcs is not None and not tcs.empty:
+        for _, row in tcs.iterrows():
+            out_f = str(row.get('Output_FlowID', '')).strip()
+            tgt_key = str(row.get('TC_target_key', '')).strip()
+            tgt_layer = str(row.get('TC_target_layer', '')).strip()
+            if not out_f or not tgt_key:
+                continue
+            meta = flow_meta.get(out_f, {})
+            role = meta.get('role', '')
+            proc = str(row.get('process', '')).strip() or meta.get('process', '')
+            tech = str(row.get('technology', '')).strip() or meta.get('technology', '')
+            explicit = str(row.get('tc_type', '')).strip() if 'tc_type' in tcs.columns else ''
+            inferred = infer_tc_type(
+                role or 'recovered', tgt_key, tgt_layer,
+                canonical_stream_name(out_f, role),
+                explicit_tc_type=explicit,
+                process=proc, technology=tech,
+                carrier_system=meta.get('carrier_system', ''),
+                keyed_at=meta.get('keyed_at', '') or tgt_layer,
+                metal_wheel=wheel, rules=rules,
+            )
+            # If multiple rows feed the same (out_f, tgt_key), prefer explicit or retention.
+            key = (out_f, tgt_key)
+            if key not in tc_types or explicit or inferred == 'retention':
+                tc_types[key] = inferred
+    return tc_types, flow_meta, wheel, rules
+
+
+def _tc_type_for_row(
+    out_flow: str,
+    resource: str,
+    tc_type_map: dict[tuple[str, str], str],
+    flow_meta: dict[str, dict],
+    wheel,
+    rules,
+) -> str:
+    """Resolve `'recovery'` vs `'retention'` for one `(flow, resource)` pair."""
+    hit = tc_type_map.get((out_flow, resource))
+    if hit in ('recovery', 'retention'):
+        return hit
+    from src.recovery_db import canonical_stream_name, infer_tc_type
+    meta = flow_meta.get(out_flow, {})
+    return infer_tc_type(
+        meta.get('role', 'recovered') or 'recovered',
+        resource, '', canonical_stream_name(out_flow, meta.get('role', 'recovered')),
+        process=meta.get('process', ''),
+        technology=meta.get('technology', ''),
+        carrier_system=meta.get('carrier_system', ''),
+        keyed_at=meta.get('keyed_at', ''),
+        metal_wheel=wheel, rules=rules,
+    )
+
+
+def overview(params, run, case: str = '') -> pd.DataFrame:
     """What produced this run. First sheet, so a stray file can be identified."""
+    from src import source as source_module
+
+    active_case = case or getattr(run, 'case', '') or params.run.data_folder
+    described = {}
+    if active_case and source_module.exists(active_case):
+        try:
+            described = source_module.read(active_case, params)
+        except Exception:
+            described = {}
+
+    input_mode = described.get('input_mode') or (
+        'upstream' if getattr(run, 'upstream', None) is not None else 'local'
+    )
+    products = sorted({
+        str(p).strip() for p in run.keys.get('Layer 1', pd.Series(dtype=str)).unique()
+        if str(p).strip()
+    }) if hasattr(run, 'keys') else list(described.get('products', ()))
+    groups = described.get('groups') or ()
+    description = described.get('description') or (
+        f"Collected inflows for {', '.join(products)}" if products else 'Case inflow tables'
+    )
+
     report = run.report
     rows = [
-        ('case', params.run.data_folder),
-        ('scenario', params.run.scenario or 'BAU'),
+        ('case', active_case),
+        ('input mode', input_mode),
+        ('products', ', '.join(products) if products else 'from input data'),
+        ('scenario', params.run.scenario or 'none'),
         ('years', params.run.years or 'all available'),
-        ('upstream flow', params.data.upstream_flow),
-        ('domains', ', '.join(params.data.groups) or 'all'),
+        ('inflow flow', described.get('flow') if input_mode == 'upstream' else 'local inputs.csv'),
+        ('groups', ', '.join(groups) if groups else 'all'),
         ('draws', f'{run.draws:,}'),
         ('seed', params.monte_carlo.seed),
+        ('PRNG', 'PCG64DXSM (SeedSequence per-coefficient streams)'),
+        ('sum-to-1 rule', params.monte_carlo.sum_to_one),
         ('unit', params.run.working_unit),
         ('engine', params.run.engine),
         ('constrained groups', f"{report.get('groups', 0)} summing to 1"),
+        ('worst acceptance rate', (
+            f"{report['worst_acceptance_rate']:.1%}"
+            + (f" (year {report['worst_ess_year']})" if report.get('worst_ess_year') else '')
+            if report.get('conditioned') else 'n/a'
+        )),
         ('bounds clamped into [0,1]', len(report.get('clamped', []))),
         ('negative residuals', report.get('negative_residuals', 0)),
         ('', ''),
-        ('WHAT THE INFLOW IS',
-         'the electronics in the collected vehicles, not the vehicles'),
+        ('WHAT THE INFLOW IS', description),
         ('WHY RECOVERY IS A LOWER BOUND',
          'unspecified material (`rest`) is treated as unrecovered'),
         ('CHECK THE SOURCE COLUMN',
@@ -183,29 +353,162 @@ def recovered(summary: pd.DataFrame, tcs: pd.DataFrame, case: str,
             draws = run.values
             frame['position'] = [summary.index.get_loc(i) for i in frame.index]
 
+    local_db = _case_local_db(case)
+    from src.recovery_db import material_priority, translate
+    tc_type_map, flow_meta, wheel, rules = _resolve_tc_type_map(tcs, case, local_db=local_db)
+
+    frame['tc_type'] = [
+        _tc_type_for_row(str(f), str(r), tc_type_map, flow_meta, wheel, rules)
+        for f, r in zip(frame['Stock/Flow ID'], frame['resource'])
+    ]
+
+    has_year = 'Year' in frame.columns and frame['Year'].notna().any()
+    if not has_year:
+        frame['Year'] = ''
+
+    from src.sensitivity import mcse_diagnostics
+
     rows = []
-    for (year, resource), group in frame.groupby(['Year', 'resource']):
-        mean = group['mean'].sum()
-        point = group['deterministic'].sum()
-        if len(group) == 1 or draws is None:
-            low, mid, high = (group['p2_5'].sum(), group['p50'].sum(),
-                              group['p97_5'].sum())
-            exact = len(group) == 1
-        else:
+    for (year, resource), group in frame.groupby(['Year', 'resource'], dropna=False):
+        mean = float(group['mean'].sum())
+        sep_rec = float(group.loc[group['tc_type'] != 'retention', 'mean'].sum())
+        retained = float(group.loc[group['tc_type'] == 'retention', 'mean'].sum())
+        point = float(group['deterministic'].sum())
+        mcse_m = mcse_lo = mcse_mid = mcse_hi = w1_iqr = np.nan
+        if draws is not None:
             total = draws[group['position'].to_numpy()].sum(axis=0)
             low, mid, high = np.percentile(total, [2.5, 50, 97.5])
+            diag = mcse_diagnostics(total)
+            mcse_m = float(diag['mcse_mean'])
+            mcse_lo = float(diag['mcse_p2_5'])
+            mcse_mid = float(diag['mcse_p50'])
+            mcse_hi = float(diag['mcse_p97_5'])
+            w1_iqr = float(diag['split_half_w1_iqr'])
             exact = True
+        elif len(group) == 1:
+            low, mid, high = (float(group['p2_5'].iloc[0]),
+                              float(group['p50'].iloc[0]),
+                              float(group['p97_5'].iloc[0]))
+            if 'mcse_mean' in group.columns:
+                mcse_m = float(group['mcse_mean'].iloc[0])
+                mcse_lo = float(group['mcse_p2_5'].iloc[0])
+                mcse_mid = float(group['mcse_p50'].iloc[0])
+                mcse_hi = float(group['mcse_p97_5'].iloc[0])
+                w1_iqr = float(group['split_half_w1_iqr'].iloc[0])
+            exact = True
+        else:
+            low = mid = high = np.nan
+            exact = False
+        rank, mat_group, _ = material_priority(str(resource), local_db=local_db)
         rows.append({
-            'Year': year, 'resource': resource, 'flows': len(group),
+            '_rank': rank,
+            '_group': mat_group,
+            'Year': year, 'resource': resource,
+            'display name': translate(str(resource), local_db=local_db),
+            'flows': len(group),
+            'separately recovered': sep_rec,
+            'retained in alloy': retained,
             'mean': mean, 'p2.5': low if exact else np.nan,
             'p50': mid if exact else np.nan,
             'p97.5': high if exact else np.nan,
+            'mcse mean': mcse_m,
+            'mcse p2.5': mcse_lo,
+            'mcse p50': mcse_mid,
+            'mcse p97.5': mcse_hi,
+            'split-half W1/IQR': w1_iqr,
             'deterministic': point,
             'deterministic vs mean %': (100.0 * (point - mean) / mean) if mean else np.nan,
             'relative spread %': (100.0 * (high - low) / mean)
                                  if mean and exact else np.nan,
         })
-    return pd.DataFrame(rows).sort_values(['resource', 'Year'])
+    if not rows:
+        return pd.DataFrame(columns=[
+            'Year', 'resource', 'display name', 'flows',
+            'separately recovered', 'retained in alloy',
+            'mean', 'p2.5', 'p50', 'p97.5',
+            'mcse mean', 'mcse p2.5', 'mcse p50', 'mcse p97.5',
+            'split-half W1/IQR',
+            'deterministic', 'deterministic vs mean %', 'relative spread %',
+        ])
+    # Metals and alloys strictly first, non-metals and `rest` last (from DB rules).
+    out = pd.DataFrame(rows).sort_values(['_rank', '_group', 'resource', 'Year'])
+    return out.drop(columns=['_rank', '_group']).reset_index(drop=True)
+
+
+def material_fate(summary: pd.DataFrame, tcs: pd.DataFrame, case: str) -> pd.DataFrame:
+    """
+    Complete terminal fate per resource per year (metals first), separating:
+      - `separately recovered` (`tc_type == 'recovery'`)
+      - `retained in alloy` (`tc_type == 'retention'`)
+      - `total circular` (`separately recovered + retained in alloy`)
+      - `handed off` (terminal flows with role `'handoff'`)
+      - `lost` (terminal flows with role `'loss'`)
+
+    Uses leaf rows only within each terminal flow so nested parent/child rows
+    are never double-counted and `total circular + handed off + lost == total terminal`.
+    """
+    from src.recovery_db import material_priority, translate
+    from src.rest import flow_roles
+
+    ends = terminal_flows(tcs)
+    frame = _leaf_rows(summary[summary['Stock/Flow ID'].isin(ends)].copy())
+    if frame.empty:
+        return pd.DataFrame(columns=[
+            'Year', 'resource', 'display name',
+            'separately recovered', 'retained in alloy', 'total circular',
+            'handed off', 'lost', 'total terminal',
+            'separate recovery %', 'alloy retention %', 'total circular %',
+        ])
+
+    frame['resource'] = resource_of(frame)
+    frame = frame[frame['resource'] != ''].copy()
+    if 'Year' not in frame.columns or frame['Year'].isna().all():
+        frame['Year'] = ''
+
+    roles = flow_roles(case)
+    local_db = _case_local_db(case)
+    tc_type_map, flow_meta, wheel, rules = _resolve_tc_type_map(tcs, case, local_db=local_db)
+
+    buckets = []
+    for flow, res in zip(frame['Stock/Flow ID'], frame['resource']):
+        flow_s, res_s = str(flow), str(res)
+        role = roles.get(flow_s, 'loss' if 'loss' in flow_s.lower() else 'recovered')
+        if role == 'loss':
+            buckets.append('lost')
+        elif role == 'handoff':
+            buckets.append('handed_off')
+        else:
+            tt = _tc_type_for_row(flow_s, res_s, tc_type_map, flow_meta, wheel, rules)
+            buckets.append('retained' if tt == 'retention' else 'recovered')
+    frame['_bucket'] = buckets
+
+    rows = []
+    for (year, resource), grp in frame.groupby(['Year', 'resource'], dropna=False):
+        sep_rec = float(grp.loc[grp['_bucket'] == 'recovered', 'mean'].sum())
+        retained = float(grp.loc[grp['_bucket'] == 'retained', 'mean'].sum())
+        handed = float(grp.loc[grp['_bucket'] == 'handed_off', 'mean'].sum())
+        lost = float(grp.loc[grp['_bucket'] == 'lost', 'mean'].sum())
+        circular = sep_rec + retained
+        total = circular + handed + lost
+        rank, mat_group, _ = material_priority(str(resource), local_db=local_db)
+        rows.append({
+            '_rank': rank,
+            '_group': mat_group,
+            'Year': year,
+            'resource': resource,
+            'display name': translate(str(resource), local_db=local_db),
+            'separately recovered': sep_rec,
+            'retained in alloy': retained,
+            'total circular': circular,
+            'handed off': handed,
+            'lost': lost,
+            'total terminal': total,
+            'separate recovery %': (100.0 * sep_rec / total) if total else np.nan,
+            'alloy retention %': (100.0 * retained / total) if total else np.nan,
+            'total circular %': (100.0 * circular / total) if total else np.nan,
+        })
+    out = pd.DataFrame(rows).sort_values(['_rank', '_group', 'resource', 'Year'])
+    return out.drop(columns=['_rank', '_group']).reset_index(drop=True)
 
 
 def contributions(summary: pd.DataFrame, tcs: pd.DataFrame, case: str,
@@ -234,6 +537,13 @@ def contributions(summary: pd.DataFrame, tcs: pd.DataFrame, case: str,
     frame['resource'] = resource_of(frame)
     frame = frame[frame['resource'] != '']
 
+    local_db = _case_local_db(case)
+    from src.recovery_db import material_priority, translate
+    tc_type_map, flow_meta, wheel, rules = _resolve_tc_type_map(tcs, case, local_db=local_db)
+
+    if 'Year' not in frame.columns or frame['Year'].isna().all():
+        frame['Year'] = ''
+
     # Which flow feeds each recovered one. A recovered flow reached from two
     # different places for the SAME resource cannot be told apart in this
     # table, so say so rather than printing one of them.
@@ -243,34 +553,73 @@ def contributions(summary: pd.DataFrame, tcs: pd.DataFrame, case: str,
         feeds[(target, key)] = (sources[0] if len(sources) == 1
                                 else ' + '.join(sources))
 
-    totals = frame.groupby(['Year', 'resource'])['mean'].sum()
+    totals = frame.groupby(['Year', 'resource'], dropna=False)['mean'].sum()
     rows = []
     for _, row in frame.iterrows():
         whole = totals.get((row['Year'], row['resource']), 0.0)
+        res = str(row['resource'])
+        flow_id = str(row['Stock/Flow ID'])
+        rank, mat_group, _ = material_priority(res, local_db=local_db)
         rows.append({
-            'Year': row['Year'], 'resource': row['resource'],
-            'recovered flow': row['Stock/Flow ID'],
-            'fed by': feeds.get((row['Stock/Flow ID'], row['resource']), ''),
+            '_rank': rank,
+            '_group': mat_group,
+            'Year': row['Year'], 'resource': res,
+            'display name': translate(res, local_db=local_db),
+            'recovered flow': flow_id,
+            'tc type': _tc_type_for_row(flow_id, res, tc_type_map, flow_meta, wheel, rules),
+            'fed by': feeds.get((flow_id, res), ''),
             'mean': row['mean'],
             'share of total %': (100.0 * row['mean'] / whole) if whole else np.nan,
             'p2.5': row['p2_5'], 'p50': row['p50'], 'p97.5': row['p97_5'],
             'deterministic': row['deterministic'],
         })
-    out = pd.DataFrame(rows)
-    return out.sort_values(['resource', 'Year', 'recovered flow']) if len(out) else out
+    if not rows:
+        return pd.DataFrame()
+    out = pd.DataFrame(rows).sort_values(['_rank', '_group', 'resource', 'Year', 'recovered flow'])
+    return out.drop(columns=['_rank', '_group']).reset_index(drop=True)
 
 
-def by_flow(summary: pd.DataFrame) -> pd.DataFrame:
-    """Where the mass ended up: one row per flow and year, totalled honestly."""
+def by_flow(summary: pd.DataFrame, run=None) -> pd.DataFrame:
+    """
+    Where the mass ended up: one row per flow and year, totalled honestly.
+
+    When `run` supplies the per-draw array, shallowest rows within a flow are
+    summed PER DRAW before computing p2.5 / p50 / p97.5, avoiding percentile
+    addition across products or components.
+    """
+    draws = None
+    pos_map = {}
+    if run is not None and getattr(run, 'values', None) is not None and len(run.values) == len(summary):
+        draws = run.values
+        pos_map = {idx: pos for pos, idx in enumerate(summary.index)}
+
+    frame = summary.copy()
+    if 'Year' not in frame.columns or frame['Year'].isna().all():
+        frame['Year'] = ''
+
     rows = []
-    for (year, flow), group in summary.groupby(['Year', 'Stock/Flow ID']):
+    for (year, flow), group in frame.groupby(['Year', 'Stock/Flow ID'], dropna=False):
+        depth = (group[LAYERS] != '').sum(axis=1)
+        shallow = group[depth == depth.min()]
+        mean = float(shallow['mean'].sum())
+        det = float(shallow['deterministic'].sum()) if 'deterministic' in shallow.columns else np.nan
+        if draws is not None and len(shallow) > 1:
+            positions = np.array([pos_map[idx] for idx in shallow.index], dtype=int)
+            total = draws[positions].sum(axis=0)
+            low, mid, high = np.percentile(total, [2.5, 50, 97.5])
+        elif len(shallow) == 1:
+            low = float(shallow['p2_5'].iloc[0])
+            mid = float(shallow['p50'].iloc[0])
+            high = float(shallow['p97_5'].iloc[0])
+        else:
+            low = mid = high = np.nan
         rows.append({'Year': year, 'flow': flow,
-                     'mean': _shallowest(group),
-                     'p2.5': _shallowest(group, 'p2_5'),
-                     'p50': _shallowest(group, 'p50'),
-                     'p97.5': _shallowest(group, 'p97_5'),
-                     'deterministic': _shallowest(group, 'deterministic')})
-    return pd.DataFrame(rows).sort_values(['Year', 'flow'])
+                     'mean': mean,
+                     'p2.5': float(low) if np.isfinite(low) else np.nan,
+                     'p50': float(mid) if np.isfinite(mid) else np.nan,
+                     'p97.5': float(high) if np.isfinite(high) else np.nan,
+                     'deterministic': det})
+    return pd.DataFrame(rows).sort_values(['Year', 'flow']).reset_index(drop=True)
 
 
 def mass_balance(summary: pd.DataFrame, tcs: pd.DataFrame) -> pd.DataFrame:
@@ -289,13 +638,16 @@ def mass_balance(summary: pd.DataFrame, tcs: pd.DataFrame) -> pd.DataFrame:
 def write(path: str, params, run, summary: pd.DataFrame, tcs: pd.DataFrame,
           composition: pd.DataFrame, case: str = '') -> list[str]:
     """Write the workbook. Returns the sheet names written."""
+    from src.sensitivity import gsa_for_run
+
+    active_case = case or params.run.data_folder
     sheets = {
-        'Overview': overview(params, run),
-        'Recovered': recovered(summary, tcs, case or params.run.data_folder,
-                               run=run),
-        'Contributions': contributions(summary, tcs,
-                                       case or params.run.data_folder),
-        'By flow': by_flow(summary),
+        'Overview': overview(params, run, case=active_case),
+        'Recovered': recovered(summary, tcs, active_case, run=run),
+        'Material fate': material_fate(summary, tcs, active_case),
+        'Contributions': contributions(summary, tcs, active_case),
+        'Sensitivity (GSA)': gsa_for_run(run, case=active_case),
+        'By flow': by_flow(summary, run=run),
         'Mass balance': mass_balance(summary, tcs),
         'Distribution': drop_unused_layers(summary),
         'Coefficients': tcs,

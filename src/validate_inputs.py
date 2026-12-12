@@ -438,10 +438,11 @@ def _numeric(tcs: pd.DataFrame):
 
 
 def _is_residual(tcs: pd.DataFrame):
+    from src.recovery_db import is_truthy_flag
     from src.sampling import RESIDUAL_COLUMN
     if RESIDUAL_COLUMN not in tcs.columns:
         return pd.Series(False, index=tcs.index)
-    return tcs[RESIDUAL_COLUMN].astype(str).str.strip().isin(('1', '1.0', 'True', 'true'))
+    return tcs[RESIDUAL_COLUMN].map(is_truthy_flag).astype(bool)
 
 
 def _check_keyed_layers(processes: pd.DataFrame,
@@ -809,6 +810,29 @@ def check(folder: str, tables: dict | None = None,
             f"the same resource. Write {target_key or source_key!r} on both sides, "
             f"or target a deeper layer if the resource really does become "
             f"something else."))
+
+    # ---- tc_type vocabulary & UNEP (2013) Metal Wheel sanity checks --------
+    from src.recovery_db import TC_TYPES, check_metal_wheel_tcs
+    from src import source as source_module
+
+    if 'tc_type' in tcs.columns:
+        allowed = set(TC_TYPES)
+        for index, raw_type in tcs['tc_type'].items():
+            cleaned = str(raw_type or '').strip().lower()
+            if cleaned and cleaned not in allowed:
+                problems.append(Problem(
+                    'ERROR', '-',
+                    f"TCs.csv row {index + 2}: tc_type={raw_type!r} is not one of "
+                    f"{', '.join(TC_TYPES)}."))
+
+    local_db = None
+    if source_module.exists(folder):
+        try:
+            local_db = source_module.read(folder).get('local_db') or None
+        except Exception:
+            local_db = None
+    for finding in check_metal_wheel_tcs(tcs, processes=processes, local_db=local_db):
+        problems.append(Problem('WARNING', 'MW', finding['message']))
 
     return problems
 

@@ -48,7 +48,7 @@ change of input, not of engine.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -271,9 +271,9 @@ class Structure:
         cascade = [{'kind': 'inflow', 'inflow_row': np.arange(len(inflow_keys))}]
 
         depth_filters = [
-            (composition['Layer 3'] == '') & (composition['Layer 4'] == ''),
-            (composition['Layer 3'] != '') & (composition['Layer 4'] == ''),
-            (composition['Layer 3'] != '') & (composition['Layer 4'] != ''),
+            (composition['Layer 2'] != '') & (composition['Layer 3'] == '') & (composition['Layer 4'] == ''),
+            (composition['Layer 2'] != '') & (composition['Layer 3'] != '') & (composition['Layer 4'] == ''),
+            (composition['Layer 2'] != '') & (composition['Layer 3'] != '') & (composition['Layer 4'] != ''),
         ]
         join_on = [['Stock/Flow ID', 'Layer 1'],
                    ['Stock/Flow ID', 'Layer 1', 'Layer 2'],
@@ -439,13 +439,16 @@ class MonteCarloRun:
 
     keys: pd.DataFrame          # Year + the five key columns, one row per result row
     values: np.ndarray          # (n_rows, draws)
-    report: dict                # what the sampler clamped and constrained
-    tcs: pd.DataFrame           # the coefficient table actually sampled
-    tc_values: np.ndarray       # (n_coefficients, draws), as drawn
+    report: dict                # aggregated sampler report across ALL solved years
+    tcs: pd.DataFrame           # the coefficient table for `tc_year` (headline/final year)
+    tc_values: np.ndarray       # (n_coefficients, draws) for `tc_year`
     upstream: object = None     # src.upstream.Draws, for the flows the
                                 # case does not solve: inflow, outflow
     case: str = ''              # the folder it was solved from
     backing: str | None = None  # the memory-map file to delete, when on disk
+    tc_year: str = ''           # exact year string matching `tcs` and `tc_values`
+    tcs_by_year: dict = field(default_factory=dict)
+    tc_values_by_year: dict = field(default_factory=dict)
 
     @property
     def draws(self) -> int:
@@ -675,14 +678,54 @@ def solve_draws(data_folder: str, layer_names: list[str], draws: int,
     # fails or is stopped (Ctrl-C, the stop button) must not leave the result
     # behind -- two stopped runs of the boards case left 16.6 GB each.
     try:
-        n_coefficients = len(structures[0][0]['tcs_df']) if structures else 0
-        all_tc_values = np.zeros((n_coefficients, draws), dtype=np.float64)
+        agg_report: dict = {
+            'uncertain': False,
+            'clamped': [],
+            'groups': 0,
+            'unconstrained': 0,
+            'negative_residuals': 0,
+            'conditioned': 0,
+            'worst_ess': 1.0,
+            'worst_acceptance_rate': 1.0,
+            'worst_ess_year': '',
+            'years_solved': len(structures),
+        }
+        seen_clamped: set[str] = set()
+        tcs_by_year: dict[str, pd.DataFrame] = {}
+        tc_values_by_year: dict[str, np.ndarray] = {}
+        total_tc_bytes = sum(len(e['tcs_df']) * draws * BYTES_PER_VALUE for e, _ in structures)
+        keep_all_years_tcs = total_tc_bytes <= max(0.15 * budget_gb * 1e9, 1e8)
+
         written = 0
+        sampled_tcs = pd.DataFrame()
+        sampled_values = np.empty((0, draws), dtype=np.float64)
+        tc_year = ''
+        multi_year = len(structures) > 1
+
         for entry, structure in structures:
             rows = len(structure.result_keys)
-            tc_values, report = sample(entry['tcs_df'], draws=draws,
-                                       start=start, seed=seed, rule=rule)
+            year_label = '' if entry['Year'] is None else str(entry['Year'])
+            tc_values, yr_report = sample(entry['tcs_df'], draws=draws,
+                                          start=start, seed=seed, rule=rule)
             inflow = entry['inflows_df']['Value'].to_numpy(dtype=float)[:, None]
+
+            # Aggregate sampler diagnostics across ALL years (never silently overwrite).
+            agg_report['uncertain'] = agg_report['uncertain'] or bool(yr_report.get('uncertain', False))
+            agg_report['groups'] = max(agg_report['groups'], int(yr_report.get('groups', 0)))
+            agg_report['unconstrained'] = max(agg_report['unconstrained'], int(yr_report.get('unconstrained', 0)))
+            agg_report['negative_residuals'] += int(yr_report.get('negative_residuals', 0))
+            agg_report['conditioned'] = max(agg_report['conditioned'], int(yr_report.get('conditioned', 0)))
+            yr_ess = float(yr_report.get('worst_ess', 1.0))
+            if yr_ess < agg_report['worst_ess'] or not agg_report['worst_ess_year']:
+                agg_report['worst_ess'] = min(agg_report['worst_ess'], yr_ess)
+                agg_report['worst_ess_year'] = year_label
+            yr_acc = float(yr_report.get('worst_acceptance_rate', yr_ess))
+            agg_report['worst_acceptance_rate'] = min(agg_report['worst_acceptance_rate'], yr_acc)
+            for note in yr_report.get('clamped', ()):
+                tagged = f'[{year_label}] {note}' if (multi_year and year_label) else note
+                if tagged not in seen_clamped:
+                    seen_clamped.add(tagged)
+                    agg_report['clamped'].append(tagged)
 
             for offset in range(0, draws, block):
                 width = min(block, draws - offset)
@@ -700,26 +743,28 @@ def solve_draws(data_folder: str, layer_names: list[str], draws: int,
                                    composition_values=per_draw_shares, out=target)
 
             written += rows
-            # The coefficients are kept at full width: the sensitivity figure
-            # correlates them against the results, so they have to line up draw
-            # for draw with what is stored above.
-            all_tc_values[:] = tc_values
+            tcs_by_year[year_label] = entry['tcs_df']
+            if keep_all_years_tcs:
+                tc_values_by_year[year_label] = tc_values
             sampled_tcs = entry['tcs_df']
+            sampled_values = tc_values
+            tc_year = year_label
 
         for entry, structure in structures:
             keys = structure.result_keys.copy()
-            keys.insert(0, 'Year', entry['Year'])
+            keys.insert(0, 'Year', '' if entry['Year'] is None else entry['Year'])
             key_frames.append(keys)
-        sampled_values = all_tc_values
 
         if not key_frames:
             raise ValueError(f'{data_folder} produced no years to solve.')
 
         return MonteCarloRun(keys=pd.concat(key_frames, ignore_index=True),
-                             values=values, report=report,
+                             values=values, report=agg_report,
                              tcs=sampled_tcs, tc_values=sampled_values,
                              case=data_folder, upstream=upstream_draws,
-                             backing=backing)
+                             backing=backing, tc_year=tc_year,
+                             tcs_by_year=tcs_by_year,
+                             tc_values_by_year=tc_values_by_year)
     except BaseException:
         if backing is not None:
             _remove(backing)

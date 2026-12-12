@@ -1708,15 +1708,15 @@ def test_a_subtitle_wraps_to_the_figure_only_when_asked_and_only_when_too_long()
         panel = figure.add_subplot(111)
         header(figure, 'a title', colours, subtitle, **kwargs)
         figure.canvas.draw()
-        # the subtitle is the 8.5-point text; the title is 13
-        text = next(t for t in figure.texts if abs(t.get_fontsize() - 8.5) < 1e-6)
+        # the subtitle is the smaller text (9.5 pt, >= 9 pt FigureTests minimum); the title is 12.5 pt
+        text = next(t for t in figure.texts if abs(t.get_fontsize() - 9.5) < 1e-6)
         return figure, panel, text
 
     def width(figure, text):
         return text.get_window_extent(figure.canvas.get_renderer()).width
 
-    # the premise: unasked, a long subtitle is wider than the figure
-    figure, panel, text = drawn(long)
+    # the premise: with wrap=False, a long subtitle is wider than the figure
+    figure, panel, text = drawn(long, wrap=False)
     assert width(figure, text) > figure.get_figwidth() * figure.dpi, 'the long subtitle already fits'
     plain_top = panel.get_position().y1
     plt.close(figure)
@@ -1735,7 +1735,7 @@ def test_a_subtitle_wraps_to_the_figure_only_when_asked_and_only_when_too_long()
     plt.close(figure)
 
     # a subtitle that fits is left exactly as it was
-    figure_a, panel_a, text_a = drawn(short)
+    figure_a, panel_a, text_a = drawn(short, wrap=False)
     figure_b, panel_b, text_b = drawn(short, wrap=True)
     assert text_b.get_text() == short, 'a subtitle that fits was changed'
     assert panel_a.get_position().bounds == panel_b.get_position().bounds, \

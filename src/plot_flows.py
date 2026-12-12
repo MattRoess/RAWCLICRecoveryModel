@@ -34,7 +34,15 @@ import pandas as pd
 from matplotlib.patches import PathPatch, Rectangle
 from matplotlib.path import Path
 
-from src.figure_style import PALETTE, canvas, folder_for, label, write
+from src.figure_style import (
+    PALETTE,
+    USWDS_BANDS,
+    canvas,
+    folder_for,
+    label,
+    plain_label,
+    write,
+)
 from src.params_schema import Params, current
 from src.recovery_model_optimized import RecoveryModelOptimized
 
@@ -238,51 +246,47 @@ SUBTITLE_CHARS = 150
 SUBTITLE_STEP = 17
 
 
-def render(nodes, links, column, title, subtitle, theme: str,
-           intervals=None):
-    """Lay out and draw the Sankey. Node height and ribbon width are mass."""
-    # TALLER WHEN EVERY NODE CARRIES THREE LINES. At 620 the name, the
-    # mean and the interval overlapped their neighbours wherever two
-    # small flows sat together.
-    # AN INTERVAL LABEL IS THREE LINES AND A LONG ONE. `[597,713,656.8 -
-    # 670,589,993.6]` at 9pt is about 155pt wide on its own, so the 150pt right
-    # margin that suited a two-line label cut every interval in half, and a gap
-    # of 16 let two small nodes print their three lines straight through each
-    # other. Both are only visible once the Monte Carlo Sankey is drawn, which
-    # is why they surfaced on 2026-09-28 and not before.
-    width = 1400 if intervals else 1180
-    height = 880 if intervals else 620
-    left, right, top, bottom = 20, (300 if intervals else 150), 76, 30
-    node_width = 16
-    gap = 40 if intervals else 16
+def _sankey_node_colour(node: str, roles: dict[str, str] | None,
+                        sources: set[str]) -> str:
+    """Role-based USWDS Grade 60 colour so even 30-flow Sankeys stay CVD-safe."""
+    if roles and node in roles:
+        return USWDS_BANDS.get(roles[node], USWDS_BANDS['intermediate'])
+    low = node.lower()
+    if 'loss' in low or 'slag' in low or 'dross' in low:
+        return USWDS_BANDS['loss']
+    if node not in sources:
+        return USWDS_BANDS['recovered']
+    return USWDS_BANDS['intermediate']
 
-    # THE SUBTITLE WRAPS, and the diagram starts below however many lines it
-    # took. It used to be one line at 12.5pt from x=20 on a 1180pt canvas, so
-    # anything past about 170 characters simply ran off the right edge -- the
-    # Monte Carlo subtitle, which has to state that the ribbon is a mean and
-    # the interval is printed separately, is longer than that and lost its last
-    # clause. A figure has to be readable at the size it is drawn
-    # (DECISIONS 17), and a caption that explains what a ribbon cannot show is
-    # not the part to truncate.
+
+def render(nodes, links, column, title, subtitle, theme: str,
+           intervals=None, roles: dict[str, str] | None = None):
+    """Lay out and draw the Sankey. Node height and ribbon width are mass."""
+    width = 1280 if intervals else 1100
+    height = 760 if intervals else 600
+    left, right, top, bottom = 24, (280 if intervals else 190), 86, 36
+    node_width = 16
+    gap = 46 if intervals else 30
+
     import textwrap
-    lines = textwrap.wrap(subtitle, SUBTITLE_CHARS) or ['']
+    lines = textwrap.wrap(subtitle, 115) or ['']
     top += SUBTITLE_STEP * (len(lines) - 1)
 
+    sources_set = {s for s, _, _ in links}
+    max_col = max(column.values(), default=0)
     columns = {}
     for node in nodes:
-        columns.setdefault(column[node], []).append(node)
+        col_idx = max_col if (max_col > 0 and node not in sources_set) else column[node]
+        columns.setdefault(col_idx, []).append(node)
 
-    # Order the first column by size, then place each later column near the
-    # average position of its sources. This barycentre pass is what stops the
-    # ribbons crossing each other unnecessarily.
     order = {}
     for index in sorted(columns):
         if index == 0:
             columns[index].sort(key=lambda n: -nodes[n])
         else:
             def barycentre(node: str) -> float:
-                sources = [order[s] for s, t, _ in links if t == node and s in order]
-                return sum(sources) / len(sources) if sources else 0.0
+                sources_n = [order[s] for s, t, _ in links if t == node and s in order]
+                return sum(sources_n) / len(sources_n) if sources_n else 0.0
             columns[index].sort(key=lambda n: (barycentre(n), -nodes[n]))
         for position, node in enumerate(columns[index]):
             order[node] = position
@@ -303,16 +307,15 @@ def render(nodes, links, column, title, subtitle, theme: str,
             y += size + gap
 
     figure, axes, colours = canvas(width, height, theme)
-    label(axes, left, 24, title, 17, colours['title'], 'bold')
-    for line_number, line in enumerate(lines):
-        label(axes, left, 48 + SUBTITLE_STEP * line_number, line, 12.5,
-              colours['sub'])
+    label(axes, left, 24, title, 14.5, colours['title'], 'normal')
+    sub_text = '\n'.join(lines)
+    axes.text(left, 48, sub_text, fontsize=10, color=colours['sub'],
+              fontweight='normal', ha='left', va='top', linespacing=1.3,
+              parse_math=False)
 
-    colour = {node: PALETTE[i % len(PALETTE)] for i, node in enumerate(sorted(nodes))}
+    colour = {node: _sankey_node_colour(node, roles, sources_set) for node in nodes}
 
-    # Ribbons first, so nodes and labels sit on top. Each is a stroked curve
-    # whose LINE WIDTH is the mass -- one data unit is one point, so a ribbon
-    # of thickness t is exactly t points wide however the figure is written out.
+    # Ribbons first, so nodes and labels sit on top.
     for source, target, value in sorted(links, key=lambda l: -l[2]):
         if value <= 0:
             continue
@@ -327,27 +330,35 @@ def render(nodes, links, column, title, subtitle, theme: str,
         ribbon = Path([(x0, y0), (mid, y0), (mid, y1), (x1, y1)],
                       [Path.MOVETO, Path.CURVE4, Path.CURVE4, Path.CURVE4])
         axes.add_patch(PathPatch(ribbon, fill=False, edgecolor=colour[source],
-                                 alpha=0.42, linewidth=thickness,
+                                 alpha=0.38, linewidth=thickness,
                                  capstyle='butt', joinstyle='round'))
 
+    # Place node rectangles and ONE single multi-line text block per node
+    # (plain English label + value + optional 95% interval, zero text_gap).
+    text_fs = 9.5
+    placed_nodes: list[tuple[float, float]] = []
     for node, (x, y, size) in box.items():
         axes.add_patch(Rectangle((x, y), node_width, size, facecolor=colour[node],
                                  edgecolor='none'))
-        text_x = x + node_width + 7
-        # THE INTERVAL GOES ON THE LABEL, because a ribbon cannot carry one.
-        # Its width is the mean and the mean alone; without the numbers beside
-        # it the figure would state a precision the run does not have.
+        text_x = x + node_width + 8
+        node_name = plain_label(node, 'flow')
         if intervals and node in intervals:
             low, high = intervals[node]
-            label(axes, text_x, y + size / 2 - 11, node, 12, colours['node'])
-            label(axes, text_x, y + size / 2 + 2, f'{nodes[node]:,.1f}',
-                  10.5, colours['meta'])
-            label(axes, text_x, y + size / 2 + 14,
-                  f'[{low:,.1f} - {high:,.1f}]', 9, colours['sub'])
+            node_text = f'{node_name}\n{nodes[node]:,.1f}  [{low:,.1f} – {high:,.1f}]'
         else:
-            label(axes, text_x, y + size / 2 - 5, node, 12, colours['node'])
-            label(axes, text_x, y + size / 2 + 8, f'{nodes[node]:,.1f}',
-                  10.5, colours['meta'])
+            node_text = f'{node_name}\n{nodes[node]:,.1f}'
+
+        # Optical capital-height vertical centering for Luciole (0.107 * fs offset
+        # corrects matplotlib's descender-padded va='center' to within ±0.1 pt).
+        cap_offset = 0.107 * text_fs
+        text_y = y + size / 2.0 + cap_offset
+        while any(abs(text_x - px) < 120 and abs(text_y - py) < 30 for px, py in placed_nodes):
+            text_y += 30
+        placed_nodes.append((text_x, text_y))
+        axes.text(text_x, text_y, node_text, fontsize=text_fs, color=colours['node'],
+                  fontweight='normal', ha='left', va='center', linespacing=1.25,
+                  parse_math=False,
+                  bbox=dict(facecolor=colours['bg'], edgecolor='none', alpha=0.85, pad=1.5))
 
     return figure
 
@@ -368,24 +379,18 @@ def figure_for(case: str, edges, flows, element: str | None, unit: str, theme: s
     if of_many > 1:
         which = f'{shows} — one of {of_many} in this run. '
 
+    case_disp = plain_label(case)
     if element:
-        # NAME THE LAYER, do not assert it is elements. This said
-        # "Element-depth rows only" on every case, including the two that stop
-        # at material -- so the wiring case's copper Sankey, drawn from Layer 3
-        # material rows, announced an element depth it does not have. `mass()`
-        # was already reading the deepest layer each frame fills; only the
-        # sentence was stuck on Layer 4.
-        # THE LAYER THIS RESOURCE SITS AT, not one chosen for the case.
-        # A mixed case has both: Nd at Layer 4, copper at Layer 3.
         depth = max((layer_holding(frame, element) for frame in flows.values()
                      if frame is not None and len(frame)), default='Layer 3')
-        title = f'{case} — {element} through the recovery system'
-        subtitle = (f'{which}{depth} rows only -- the depth this resource sits at. '
-                    f'Node and ribbon size are mass '
-                    f'in {unit}. {len(nodes)} flows, {len(links)} transfers.')
+        elem_disp = plain_label(element, 'material')
+        title = f'{case_disp} — {elem_disp} through the recovery system'
+        subtitle = (f'{which}{depth} rows only (the depth this resource sits at). '
+                    f'Node and ribbon size show mass in {unit}. '
+                    f'{len(nodes)} flows, {len(links)} transfers.')
     else:
-        title = f'{case} — material flows'
-        subtitle = (f'{which}Each flow totalled at its own shallowest depth, so nesting '
+        title = f'{case_disp} — material flows'
+        subtitle = (f'{which}Each flow totalled at its own shallowest depth so nesting '
                     f'is not double counted. Mass in {unit}. '
                     f'{len(nodes)} flows, {len(links)} transfers.')
     return render(nodes, links, assign_columns(list(nodes), links), title, subtitle, theme)
@@ -455,55 +460,87 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
     # before them stranded. The mass of Nd crossing that edge is simply the Nd
     # in F_motor, because F_motor has one source.
     inbound = {}
-    for source, target in dict.fromkeys(zip(tcs['Input_FlowID'], tcs['Output_FlowID'])):
-        inbound.setdefault(target, []).append(source)
+    outbound = {}
+    unique_edges = list(dict.fromkeys(zip(tcs['Input_FlowID'], tcs['Output_FlowID'])))
+    for source, target in unique_edges:
+        if source in nodes and target in nodes:
+            inbound.setdefault(target, []).append(source)
+            outbound.setdefault(source, []).append(target)
 
-    links, ambiguous = [], 0
-    for (source, target) in dict.fromkeys(zip(tcs['Input_FlowID'],
-                                              tcs['Output_FlowID'])):
+    known_links: dict[tuple[str, str], float] = {}
+    unresolved: list[tuple[str, str]] = []
+    for (source, target) in unique_edges:
         if source not in nodes or target not in nodes:
             continue
         if len(inbound[target]) == 1:
             drawn = draws_for(run, target, element, year)
-            total = float(drawn.mean()) if drawn is not None else 0.0
+            known_links[(source, target)] = float(drawn.mean()) if drawn is not None else 0.0
         else:
-            # Several sources: take only the resources THIS one delivers. Every
-            # such node in the four traction motor cases separates cleanly --
-            # copper from F_cu_stream, aluminium from F_al_stream, lamination
-            # and steel from F_steel_stream.
+            # Several sources: check whether resources separate cleanly across parents.
             mine = tcs[(tcs['Input_FlowID'] == source)
                        & (tcs['Output_FlowID'] == target)]
             wanted = {str(r) for r in mine['TC_target_key'] if str(r)}
             if element is not None:
                 wanted &= {element}
             total = 0.0
+            has_shared = False
             for resource in sorted(wanted):
                 others = tcs[(tcs['Output_FlowID'] == target)
                              & (tcs['TC_target_key'].astype(str) == resource)]
                 if others['Input_FlowID'].nunique() > 1:
-                    ambiguous += 1      # two sources, one resource: not separable
-                    continue
+                    has_shared = True
+                    break
                 drawn = draws_for(run, target, resource, year)
                 if drawn is not None:
                     total += float(drawn.mean())
-        if total > 1e-12:
-            links.append((source, target, total))
+            if has_shared:
+                unresolved.append((source, target))
+            else:
+                known_links[(source, target)] = total
+
+    # Exact mass-conservation closure: whenever a source node has only ONE
+    # unresolved outgoing edge left, its exact mean mass is nodes[source] minus
+    # its already-known outgoing edges (iterated to fixed point).
+    changed = True
+    while changed and unresolved:
+        changed = False
+        still_open = []
+        for source, target in unresolved:
+            open_from_src = [t for s, t in unresolved if s == source]
+            open_to_tgt = [s for s, t in unresolved if t == target]
+            if len(open_from_src) == 1:
+                known_out = sum(v for (s, _), v in known_links.items() if s == source)
+                known_links[(source, target)] = max(0.0, nodes[source] - known_out)
+                changed = True
+            elif len(open_to_tgt) == 1:
+                known_in = sum(v for (_, t), v in known_links.items() if t == target)
+                known_links[(source, target)] = max(0.0, nodes[target] - known_in)
+                changed = True
+            else:
+                still_open.append((source, target))
+        unresolved = still_open
+
+    ambiguous = len(unresolved)
+    links = [(s, t, v) for (s, t), v in known_links.items() if v > 1e-12]
     if not links:
         return None
+
+    from src.rest import flow_roles
+    roles = flow_roles(run.case) if getattr(run, 'case', '') else None
 
     which = f'{shows}. ' if shows else ''
     if of_many > 1:
         which = f'{shows} — one of {of_many} in this run. '
-    what = element or 'all materials'
-    note = (f'  {ambiguous} transfer(s) not separable by resource and left out.'
+    case_disp = plain_label(case)
+    what = plain_label(element, 'material') if element else 'all materials'
+    note = (f' {ambiguous} transfer(s) not separable by resource and omitted.'
             if ambiguous else '')
-    title = f'{case} — {what} through the recovery system, {year}'
-    subtitle = (f'{which}Monte Carlo, {run.values.shape[1]:,} draws. Ribbon width '
-                f'is the MEAN; the 95% interval is printed under each node, '
-                f'because a ribbon cannot carry one. One year of the run. '
+    title = f'{case_disp} — {what} through the recovery system, {year}'
+    subtitle = (f'{which}Monte Carlo ({run.values.shape[1]:,} model runs). '
+                f'Ribbon width shows the expected flow; the 95% interval is shown below each node. '
                 f'Mass in {unit}. {len(nodes)} flows, {len(links)} transfers.{note}')
     return render(nodes, links, assign_columns(list(nodes), links), title,
-                  subtitle, theme, intervals=intervals)
+                  subtitle, theme, intervals=intervals, roles=roles)
 
 
 def draw(folder: str | None = None, params: Params | None = None,

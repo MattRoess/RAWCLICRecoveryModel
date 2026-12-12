@@ -124,19 +124,23 @@ PRODUCT_SLOT = '{product}'
 # 'material' puts it at Layer 3 and leaves Layer 4 empty.
 CHILD_LAYERS = ('element', 'material')
 
+# 'local' reads inputs.csv + composition.csv from `<case>/input_data/` (simple
+# CSV/Excel tier); 'upstream' reads `.npy` draw exports under `upstream_root`
+# (full Monte Carlo upstream tier). Blank auto-detects from `upstream_dir` and
+# whether local CSVs exist.
+INPUT_MODES = ('local', 'upstream')
+
 # Keys whose value is one of a fixed set, rather than free text. The case
-# workbook turns these into dropdowns. The load-time check below already
-# refuses a bad `child_layer`, so this buys no safety -- what it buys is that
-# the sheet SAYS what the two choices are. A rejection message only says that
-# after a run has already failed.
-VOCABULARY = {'child_layer': CHILD_LAYERS}
+# workbook turns these into dropdowns.
+VOCABULARY = {'child_layer': CHILD_LAYERS, 'input_mode': INPUT_MODES}
 
 # Every key a case may set, and which `data.*` setting it falls back to.
 FALLBACK = {
+    'input_mode': None,                # blank: auto-detect ('local' vs 'upstream')
     'upstream_dir': 'inflow_draws_dir',
     'product': 'product',
     'inflow_flow_id': 'inflow_flow_id',
-    'child_layer': None,               # defaults to 'element', the 04_02 shape
+    'child_layer': None,               # defaults to 'element'
     'group_marker': 'group_marker',
     'material_suffix': 'material_suffix',
     'groups': 'groups',
@@ -147,25 +151,23 @@ FALLBACK = {
     'improvement_after_end': None,
     'scenario_alias': None,
     'chemistries': None,
+    'description': None,               # plain-English description for reports
+    'resources': None,                 # optional focus resources for figures (';'-separated)
+    'local_db': None,                  # optional path to private/local DB overlay
 }
 
 # What a key means when the case does not say and there is no setting behind it.
-# Kept beside FALLBACK rather than written into the loop: the loop used to
-# default every fallback-less key to 'element', which was right for the only one
-# there was and silently wrong for the next.
 DEFAULTS = {
+    'input_mode': '',
     'child_layer': 'element',
     'improvement_start': '',      # blank: this case does not improve over time
     'improvement_end': '',
-    # WHAT HAPPENS AFTER improvement_end. `hold` keeps the improved table from
-    # that year on; `continue` carries the same annual rate of change onwards,
-    # so the line does not go flat at a year chosen for having a table.
-    #
-    # `hold` is the default because it is what every case did before
-    # 2026-09-29, so no existing result moves by adding this key.
     'improvement_after_end': 'hold',
     'scenario_alias': '',         # blank: this case's folders are named as the run is
     'chemistries': '',            # blank: <upstream_dir>/<scenario>, no chemistry level
+    'description': '',
+    'resources': '',
+    'local_db': '',
 }
 
 AFTER_END = ('hold', 'continue')
@@ -183,41 +185,86 @@ def path_for(case: str) -> str:
 
 
 def exists(case: str) -> bool:
-    """Whether this case declares where its numbers come from."""
+    """Whether this case declares a `source` table."""
     from src import case_tables
     return case_tables.exists(case, 'source')
 
 
-def read(case: str, params) -> dict:
+def _raw_entries(case: str) -> dict[str, str]:
+    """Read raw `{key: value}` pairs from `source` without applying defaults."""
+    if not exists(case):
+        return {}
+    from src import case_tables
+    frame = case_tables.read(case, 'source')
+    missing = {'key', 'value'} - set(frame.columns)
+    if missing:
+        raise SourceError(
+            f"{path_for(case)} needs columns 'key' and 'value'; "
+            f"missing {', '.join(sorted(missing))}.")
+    unknown = sorted(set(frame['key']) - set(FALLBACK))
+    if unknown:
+        raise SourceError(
+            f"{path_for(case)} sets {unknown}, which mean nothing here.\n"
+            f"Known keys: {', '.join(sorted(FALLBACK))}.")
+    return {str(k).strip(): str(v).strip()
+            for k, v in zip(frame['key'], frame['value'])}
+
+
+def is_upstream(case: str, params=None) -> bool:
+    """
+    Whether `case` reads upstream `.npy` draw exports (True) or local CSV
+    tables `inputs.csv` + `composition.csv` from `<case>/input_data/` (False).
+
+    Decouples `source` metadata (improvement window, draws, focus resources,
+    description, local_db) from upstream `.npy` reading: a local CSV/Excel case
+    can now carry a full `source` sheet without being forced onto upstream draws.
+    """
+    if not exists(case):
+        return False
+    described = _raw_entries(case)
+    mode = described.get('input_mode', '').strip().lower()
+    if mode == 'local':
+        return False
+    if mode == 'upstream':
+        return True
+    if mode:
+        raise SourceError(
+            f"{path_for(case)}: input_mode is {mode!r}, but must be one of "
+            f"{', '.join(INPUT_MODES)} (or blank to auto-detect).")
+
+    # Auto-detect when `input_mode` is blank:
+    #   - Explicit non-blank `upstream_dir` in `source` -> upstream `.npy` case.
+    #   - Local `inputs.csv` and `composition.csv` present without `upstream_dir` -> local CSV case.
+    #   - Otherwise -> upstream only when `params.data.inflow_draws_dir` is set.
+    if described.get('upstream_dir', '').strip():
+        return True
+    input_dir = os.path.join(case, 'input_data')
+    has_local_csvs = (os.path.isfile(os.path.join(input_dir, 'inputs.csv'))
+                      and os.path.isfile(os.path.join(input_dir, 'composition.csv')))
+    if has_local_csvs:
+        return False
+    if params is not None and str(getattr(params.data, 'inflow_draws_dir', '') or '').strip():
+        return True
+    return False
+
+
+def read(case: str, params=None) -> dict:
     """
     The case's source description, with anything unstated taken from settings.
 
     Returns a plain dict rather than a dataclass: it is a small bag of strings
-    read from a two-column CSV, and giving it a type would suggest it is
+    read from a two-column table, and giving it a type would suggest it is
     validated more than it is.
     """
-    described: dict[str, str] = {}
-    if exists(case):
-        from src import case_tables
-        frame = case_tables.read(case, 'source')
-        missing = {'key', 'value'} - set(frame.columns)
-        if missing:
-            raise SourceError(
-                f"{path_for(case)} needs columns 'key' and 'value'; "
-                f"missing {', '.join(sorted(missing))}.")
-        unknown = sorted(set(frame['key']) - set(FALLBACK))
-        if unknown:
-            raise SourceError(
-                f"{path_for(case)} sets {unknown}, which mean nothing here.\n"
-                f"Known keys: {', '.join(sorted(FALLBACK))}.")
-        described = {str(k).strip(): str(v).strip()
-                     for k, v in zip(frame['key'], frame['value'])}
+    if params is None:
+        from src.params_schema import Params
+        params = Params()
+    described = _raw_entries(case)
 
     # A key that is PRESENT settles the matter, blank or not. Blank is a real
     # answer -- `groups` blank means every group, `material_suffix` blank means
     # no placeholder is wanted -- and treating it as "unstated" would quietly
-    # substitute the other case's setting, which is the exact failure this file
-    # exists to prevent. Only a key that is absent falls back.
+    # substitute another case's setting. Only a key that is absent falls back.
     out = {}
     for key, fallback in FALLBACK.items():
         if key in described:
@@ -226,6 +273,14 @@ def read(case: str, params) -> dict:
             out[key] = getattr(params.data, fallback)
         else:
             out[key] = DEFAULTS[key]
+
+    mode = str(out['input_mode']).strip().lower()
+    if mode and mode not in INPUT_MODES:
+        raise SourceError(
+            f"{path_for(case)}: input_mode is {out['input_mode']!r}, but must "
+            f"be one of {', '.join(INPUT_MODES)} (or blank to auto-detect).")
+    out['input_mode'] = mode or ('upstream' if is_upstream(case, params) else 'local')
+    out['resources'] = tuple(r.strip() for r in str(out['resources']).split(';') if r.strip())
 
     # WHAT THIS CASE CALLS THE RUN'S SCENARIO, as `S1=BAU;S2=BAU;S3=BAU`, or
     # `*=BAU` for every scenario at once. Semicolon-separated, like `groups`.
@@ -287,17 +342,18 @@ def read(case: str, params) -> dict:
         raise SourceError(f'{path_for(case)}: draws must be above zero.')
 
     out['products'] = tuple(x.strip() for x in str(out['product']).split(';') if x.strip())
-    if not out['products']:
-        raise SourceError(f'{path_for(case)}: product is blank; Layer 1 needs a name.')
+    if out['input_mode'] == 'upstream':
+        if not out['products']:
+            raise SourceError(f'{path_for(case)}: product is blank; Layer 1 needs a name.')
 
-    # Several products must read several folders, or they are all the same
-    # numbers under different Layer 1 labels -- which balances, plots, and is
-    # wrong. Caught here because nothing downstream could tell.
-    if len(out['products']) > 1 and PRODUCT_SLOT not in out['flow']:
-        raise SourceError(
-            f"{path_for(case)}: product names {len(out['products'])} products "
-            f"but flow is {out['flow']!r}, which is one folder.\n"
-            f"Write the folder pattern instead, e.g. flow = {PRODUCT_SLOT}_collected.")
+        # Several products must read several folders, or they are all the same
+        # numbers under different Layer 1 labels -- which balances, plots, and is
+        # wrong. Caught here because nothing downstream could tell.
+        if len(out['products']) > 1 and PRODUCT_SLOT not in out['flow']:
+            raise SourceError(
+                f"{path_for(case)}: product names {len(out['products'])} products "
+                f"but flow is {out['flow']!r}, which is one folder.\n"
+                f"Write the folder pattern instead, e.g. flow = {PRODUCT_SLOT}_collected.")
 
     # Absent means the 04_02 shape; present-but-blank means somebody meant to
     # say something and did not, so say so rather than picking for them.
@@ -342,8 +398,8 @@ def read(case: str, params) -> dict:
         raise SourceError(
             f"{path_for(case)}: child_layer is {out['child_layer']!r}, "
             f"but must be one of {', '.join(CHILD_LAYERS)}.\n"
-            f"  element   the upstream child is an element within a group (04_02)\n"
-            f"  material  the upstream child is a material within a component (04_01)")
+            f"  element   the upstream child is an element within a group\n"
+            f"  material  the upstream child is a material within a component")
 
     return out
 

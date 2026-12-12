@@ -278,16 +278,14 @@ def scenarios_to_run(params, folder: str, named=None) -> list[str]:
 
 def is_upstream_case(params, folder: str) -> bool:
     """
-    Whether this case is fed from upstream.
+    Whether this case is fed from upstream `.npy` draw exports.
 
-    A case says so by carrying a source.csv. That replaces matching a setting
-    against the folder name: with one recovery model per upstream stage, the
-    setting could only ever name one of them, so running another meant editing
-    it -- and forgetting to is how one stage's draws meet another's
-    coefficients without anything complaining.
+    Delegates to `src/source.is_upstream`: a local CSV/Excel case may now carry
+    a `source` sheet (for improvement windows, draw counts, focus resources,
+    descriptions, or `local_db`) without being treated as an upstream export.
     """
     from src import source as source_module
-    return source_module.exists(folder)
+    return source_module.is_upstream(folder, params)
 
 
 def read_draws(folder: str, flow: str, group_marker: str = '__domain__'):
@@ -562,8 +560,8 @@ def wanted_years(available: np.ndarray, setting: str) -> list[int]:
     if not chosen:
         raise UpstreamError(
             f'No year matches {setting!r}. Upstream exported {available.tolist()}.\n'
-            f'Either change run.years, or add the year to\n'
-            f'materials.bev_electronics_element_draws_years upstream and re-run 04_02.')
+            f'Either adjust `run.years` in src/params_schema.py, or export the '
+            f'requested years from the upstream pipeline.')
     return chosen
 
 
@@ -914,9 +912,8 @@ def load(params, folder: str, quiet: bool = False) -> dict | None:
             if len(missing) > 8:
                 shown += f', ... and {len(missing) - 8} more'
             print(f'            NOT IN THIS RUN: {shown}')
-            print(f'            To get them, add them to '
-                  f'materials.bev_electronics_element_draws_years')
-            print(f'            upstream and re-run that stage.')
+            print(f'            To include them, export those years in the '
+                  f'upstream draw stage and re-run.')
         one = len(described['products']) == 1
         for year, by_product in report.items():
             whole = sum(v for totals in by_product.values() for v in totals.values())

@@ -41,21 +41,39 @@ import traceback
 import openpyxl
 import pandas as pd
 
-from src import bootstrap
+from src import bootstrap, case_tables, source as source_module, upstream
+from src.monte_carlo import solve_draws
+from src.params_schema import Params, STUDIES
 from src.recovery_db import (
     DEFAULT_DB_DIR,
     MATERIAL_COLUMNS,
+    MATERIAL_RULE_COLUMNS,
+    METAL_WHEEL_COLUMNS,
     PROCESS_COLUMNS,
     STANDARD_TC_COLUMNS,
+    STUDY_COLUMNS,
     TC_DB_COLUMNS,
+    TC_TYPES,
+    TRANSLATION_COLUMNS,
+    canonical_resource_groups,
+    check_metal_wheel_tcs,
     classify_material,
     classify_status,
     fill_case_from_db,
+    harvest_cases,
+    infer_carrier_system,
+    infer_tc_type,
+    is_truthy_flag,
+    lookup_metal_wheel,
     read_database,
+    read_full_database,
+    read_metal_wheel,
+    translate,
     write_database,
 )
 from src.recovery_model_LA import RecoveryModelLA
 from src.recovery_model_optimized import RecoveryModelOptimized
+from src.report import write as write_report_workbook
 from src.validate_inputs import check as validate_check
 
 LAYERS = ['product', 'component', 'material', 'element']
@@ -308,8 +326,9 @@ def test_fill_case_from_db_end_to_end_and_guards() -> None:
         assert rep.period_counts['TCs']['missing'] == 0
         assert not rep.unbalanced_groups
 
-        # Check standardised column order
+        # Check standardised column order (`value, value_min, value_max`)
         filled_tcs = pd.read_excel(case_dir / 'input_data' / 'case.xlsx', sheet_name='TCs')
+        assert STANDARD_TC_COLUMNS[6:9] == ['value', 'value_min', 'value_max']
         assert list(filled_tcs.columns[:len(STANDARD_TC_COLUMNS)]) == STANDARD_TC_COLUMNS
 
         # Validate & solve -> exact mass balance < 1e-12
@@ -337,6 +356,348 @@ def test_fill_case_from_db_end_to_end_and_guards() -> None:
         _make_simplified_hp_case(case_dir, blank_refining=True)
         rep2 = fill_case_from_db(case_dir, db_dir=db_dir)
         assert rep2.period_counts['TCs']['ambiguous'] == 1, f'Expected 1 ambiguous row, got {rep2.period_counts}'
+
+        # Verify Excel styling & dropdowns are preserved after fill_case_from_db
+        book = openpyxl.load_workbook(case_dir / 'input_data' / 'case.xlsx')
+        assert case_tables.LISTS_SHEET in book.sheetnames, 'fill_case_from_db dropped _lists sheet'
+        assert len(book['TCs'].data_validations.dataValidation) >= 4, 'fill_case_from_db dropped dropdowns'
+        assert book['TCs']['A1'].font.bold, 'fill_case_from_db dropped header bold styling'
+        book.close()
+
+
+def test_data_driven_rules_translations_local_overlay_and_compound_variants() -> None:
+    """
+    Phase 1 zero-hardcoding check:
+      - Custom `material_rules.csv` in a local overlay reclassifies unseen
+        product-specific materials with zero Python edits.
+      - Manual edits in `translations.csv` survive database rebuilds.
+      - `canonical_resource_groups()` builds metal synonym groups purely from
+        the DB (excluding components).
+      - Compound variant tags (`tc_set=own|REC`) match cleanly in `fill_case_from_db`.
+      - Layered `local_db` overrides public DB TCs without modifying public DB.
+    """
+    assert 'electronics' in STUDIES and 'tractionmotors' in STUDIES and 'batteries' in STUDIES
+    full_db = read_full_database(DEFAULT_DB_DIR)
+    assert list(full_db.material_rules.columns) == MATERIAL_RULE_COLUMNS
+    assert list(full_db.translations.columns) == TRANSLATION_COLUMNS
+    assert list(full_db.studies.columns) == STUDY_COLUMNS
+    assert len(full_db.translations) >= 100
+
+    # Canonical resource groups come purely from DB and exclude component names.
+    groups = canonical_resource_groups(DEFAULT_DB_DIR, metals_only=True)
+    assert 'copper' in groups and {'Cu', 'copper'} <= set(groups['copper'])
+    assert 'Wiring' not in groups['copper'], f'Component leaked into metal group: {groups["copper"]}'
+    assert not is_truthy_flag('FALSE') and not is_truthy_flag('0') and not is_truthy_flag('')
+    assert is_truthy_flag('TRUE') and is_truthy_flag('1') and is_truthy_flag(1.0)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pub_db = root / 'pub_db'
+        loc_db = root / 'loc_db'
+        case_dir = root / 'custom_case'
+        _make_simplified_hp_case(case_dir, blank_refining=True)
+
+        # Public DB with compound variant `tc_set=own|REC`
+        materials = pd.DataFrame([
+            {'material_key': 'S235JR', 'layer': 'material', 'priority_rank': 1, 'material_group': '01_ferrous_steel', 'is_metal': True, 'canonical_resource': 'steel', 'display_name': 'Structural steel S235JR', 'aliases': '', 'rawclic_materials_source': '', 'seen_in_cases': 'ref', 'notes': ''},
+            {'material_key': 'CW024A', 'layer': 'material', 'priority_rank': 2, 'material_group': '02_copper_brass', 'is_metal': True, 'canonical_resource': 'copper', 'display_name': 'Copper CW024A', 'aliases': '', 'rawclic_materials_source': '', 'seen_in_cases': 'ref', 'notes': ''},
+        ], columns=MATERIAL_COLUMNS)
+        processes = pd.DataFrame([
+            {'process_id': 'steelmaking__eaf', 'process': 'steelmaking', 'technology': 'EAF', 'display_name': 'Steelmaking (EAF)', 'default_keyed_at': 'material', 'default_input_layer': 'material', 'output_roles': 'loss; recovered', 'seen_in_cases': 'ref', 'notes': ''},
+            {'process_id': 'copper_refining__smelter', 'process': 'copper_refining', 'technology': 'smelter', 'display_name': 'Copper refining (smelter)', 'default_keyed_at': 'material', 'default_input_layer': 'material', 'output_roles': 'loss; recovered', 'seen_in_cases': 'ref', 'notes': ''},
+        ], columns=PROCESS_COLUMNS)
+        pub_tcs = pd.DataFrame([
+            {'tc_id': 'TC_P1', 'process_id': 'steelmaking__eaf', 'process': 'steelmaking', 'technology': 'EAF', 'input_layer': 'material', 'input_key': 'S235JR', 'target_layer': 'material', 'target_key': 'S235JR', 'output_role': 'recovered', 'output_stream': 'steel', 'period': 'current', 'variant': 'tc_set=own|REC', 'value_min': 0.85, 'value': 0.90, 'value_max': 0.95, 'is_residual': '', 'status': 'literature', 'source': 'Public lit', 'origin_case': 'pub', 'origin_input_flow': 'F_in', 'origin_output_flow': 'F_steel'},
+            {'tc_id': 'TC_P2', 'process_id': 'steelmaking__eaf', 'process': 'steelmaking', 'technology': 'EAF', 'input_layer': 'material', 'input_key': 'S235JR', 'target_layer': 'material', 'target_key': 'S235JR', 'output_role': 'loss', 'output_stream': 'slag', 'period': 'current', 'variant': 'tc_set=own|REC', 'value_min': 0.05, 'value': 0.10, 'value_max': 0.15, 'is_residual': '', 'status': 'literature', 'source': 'Public lit', 'origin_case': 'pub', 'origin_input_flow': 'F_in', 'origin_output_flow': 'F_slag'},
+            {'tc_id': 'TC_P3', 'process_id': 'copper_refining__smelter', 'process': 'copper_refining', 'technology': 'smelter', 'input_layer': 'material', 'input_key': 'CW024A', 'target_layer': 'material', 'target_key': 'CW024A', 'output_role': 'recovered', 'output_stream': 'copper', 'period': 'current', 'variant': 'tc_set=own|REC', 'value_min': 0.90, 'value': 0.94, 'value_max': 0.98, 'is_residual': '', 'status': 'literature', 'source': 'Public lit', 'origin_case': 'pub', 'origin_input_flow': 'F_in', 'origin_output_flow': 'F_copper'},
+            {'tc_id': 'TC_P4', 'process_id': 'copper_refining__smelter', 'process': 'copper_refining', 'technology': 'smelter', 'input_layer': 'material', 'input_key': 'CW024A', 'target_layer': 'material', 'target_key': 'CW024A', 'output_role': 'loss', 'output_stream': 'slag', 'period': 'current', 'variant': 'tc_set=own|REC', 'value_min': 0.02, 'value': 0.06, 'value_max': 0.10, 'is_residual': '', 'status': 'literature', 'source': 'Public lit', 'origin_case': 'pub', 'origin_input_flow': 'F_in', 'origin_output_flow': 'F_slag'},
+        ], columns=TC_DB_COLUMNS)
+        write_database(pub_db, materials, processes, pub_tcs)
+
+        # Private local overlay overriding steelmaking EAF yield + adding custom material rule & translation
+        loc_rules = pd.DataFrame([
+            {'priority_rank': 2, 'material_group': '02_custom_alloy', 'is_metal': True, 'match_type': 'exact', 'pattern': 'xmetal99', 'canonical_resource': 'xmetal', 'display_name': 'Custom Alloy X-99', 'notes': 'local rule'},
+        ], columns=MATERIAL_RULE_COLUMNS)
+        loc_trans = pd.DataFrame([
+            {'scope': 'material', 'raw_name': 'xmetal99', 'display_name': 'Custom Alloy X-99 (Local)', 'canonical_key': 'xmetal', 'origin': 'manual', 'notes': ''},
+        ], columns=TRANSLATION_COLUMNS)
+        loc_tcs = pub_tcs.iloc[[0, 1]].copy()
+        loc_tcs['tc_id'] = ['TC_L1', 'TC_L2']
+        loc_tcs['value'] = [0.96, 0.04]
+        loc_tcs['value_min'] = [0.94, 0.02]
+        loc_tcs['value_max'] = [0.98, 0.06]
+        loc_tcs['source'] = 'Private plant assay'
+        write_database(loc_db, materials.iloc[0:0], processes.iloc[0:0], loc_tcs,
+                       material_rules=loc_rules, translations=loc_trans)
+
+        # Custom rule & translation work purely from overlay CSVs
+        rank, grp, is_m = classify_material('xmetal99', 'material', db_dir=pub_db, local_db=loc_db)
+        assert (rank, grp, is_m) == (2, '02_custom_alloy', True)
+        assert translate('xmetal99', 'material', db_dir=pub_db, local_db=loc_db) == 'Custom Alloy X-99 (Local)'
+
+        # Fill using compound variant `own` + local overlay: steel gets 0.96 (local), Cu gets 0.94 (public)
+        rep = fill_case_from_db(case_dir, db_dir=pub_db, local_db=loc_db, variant='own')
+        assert rep.period_counts['TCs']['filled_L1'] == 4, rep.period_counts
+        filled = case_tables.read(str(case_dir), 'TCs')
+        fe_val = float(filled.loc[filled['Output_FlowID'] == 'F4-0_steel', 'value'].iloc[0])
+        cu_val = float(filled.loc[filled['Output_FlowID'] == 'F5-0_copper', 'value'].iloc[0])
+        assert abs(fe_val - 0.96) < 1e-12, f'Expected local overlay 0.96, got {fe_val}'
+        assert abs(cu_val - 0.94) < 1e-12, f'Expected public compound variant 0.94, got {cu_val}'
+
+        # Manual translation survives re-harvest
+        _, _, _, harvested_trans = harvest_cases(
+            [case_dir], rawclic_materials_dir=None,
+            db_dir=pub_db, local_db=loc_db, preserve_existing_dir=loc_db,
+            include_translations=True,
+        )
+        kept_manual = harvested_trans[harvested_trans['raw_name'] == 'xmetal99']
+        assert len(kept_manual) == 1 and kept_manual.iloc[0]['display_name'] == 'Custom Alloy X-99 (Local)'
+
+
+def test_local_case_with_source_sheet_timeless_and_skeleton_layers() -> None:
+    """
+    Phase 1 generality check:
+      - Local CSV/Excel case with a `source` sheet is recognised as `local`
+        (`upstream.load()` returns None instead of seeking `RAWCLICStockAndFlow`).
+      - Works cleanly with `TCs_improved` ramping, Monte Carlo, and report workbook
+        (non-empty `Composition`, metals-first `Recovered` with `display name`,
+        exact draw-summed `By flow`, generic `Overview` with no BEV hardcoding).
+      - Works cleanly on a timeless case with NO `Year` column in both engines.
+      - `tools/make_skeleton.py` supports flexible/same-layer `input_layer`,
+        reachability pruning, and level-change detection.
+    """
+    from tools import make_skeleton
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        case_dir = root / 'local_hp'
+        _make_simplified_hp_case(case_dir, blank_refining=False)
+
+        params = Params()
+        params.run.data_folder = str(case_dir)
+        params.run.years = ''
+        params.run.scenario = ''
+
+        # Local CSV case carrying a `source` sheet MUST NOT be treated as upstream .npy!
+        assert not source_module.is_upstream(str(case_dir), params)
+        assert upstream.load(params, str(case_dir), quiet=True) is None
+
+        # Monte Carlo + report workbook on local case with `source` sheet
+        run = solve_draws(str(case_dir), LAYERS, draws=200, seed=0, scenario='', years='')
+        summary = run.keys.copy()
+        summary['mean'] = run.values.mean(axis=1)
+        summary['p2_5'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.025)))
+        summary['p50'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.50)))
+        summary['p97_5'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.975)))
+        summary['deterministic'] = summary['mean']
+        comp = pd.read_csv(case_dir / 'input_data' / 'composition.csv', keep_default_na=False)
+        wb_path = root / 'results.xlsx'
+        sheets = write_report_workbook(str(wb_path), params, run, summary, run.tcs, comp, case=str(case_dir))
+        assert 'Overview' in sheets and 'Recovered' in sheets and 'Composition' in sheets
+        ov = pd.read_excel(wb_path, sheet_name='Overview')
+        assert not ov['value'].astype(str).str.contains('collected vehicles', case=False).any()
+        rec_df = pd.read_excel(wb_path, sheet_name='Recovered')
+        assert 'display name' in rec_df.columns
+        # Metals-first order: S235JR (rank 1 steel) strictly before CW024A (rank 2 copper)
+        res_order = list(rec_df['resource'])
+        assert res_order.index('S235JR') < res_order.index('CW024A'), f'Expected metals-first order, got {res_order}'
+
+        # Timeless case (NO Year column) must solve cleanly in both engines
+        timeless_dir = root / 'timeless_case'
+        _make_simplified_hp_case(timeless_dir, blank_refining=False)
+        for fname in ('inputs.csv', 'composition.csv'):
+            p = timeless_dir / 'input_data' / fname
+            pd.read_csv(p, keep_default_na=False).drop(columns=['Year']).to_csv(p, index=False)
+        # Drop TCs_improved & window so timeless case has no year ramp
+        book = openpyxl.load_workbook(timeless_dir / 'input_data' / 'case.xlsx')
+        del book['TCs_improved']
+        del book['source']
+        book.save(timeless_dir / 'input_data' / 'case.xlsx')
+        sol_opt = RecoveryModelOptimized(str(timeless_dir), LAYERS, scenario='', years='', working_unit='kg').solve_models_and_write_to_output()
+        sol_la = RecoveryModelLA(str(timeless_dir), LAYERS, scenario='', years='', working_unit='kg').solve_models_and_write_to_output()
+        assert len(sol_opt) == len(sol_la) and len(sol_opt) > 0
+
+        # Flexible / same-layer skeleton + reachability pruning
+        procs = case_tables.read(str(case_dir), 'processes')
+        procs['input_layer'] = [
+            'product', 'product',
+            'component', 'component', 'component',
+            'material', 'material',
+            'material', 'material',
+        ]
+        case_tables.write_sheet(str(case_dir), 'processes', procs)
+        existing = case_tables.read(str(case_dir), 'TCs')
+        skel = make_skeleton.build(str(case_dir), reachable_from=existing)
+        assert list(skel.columns) == STANDARD_TC_COLUMNS
+        # Same-layer material -> material refining generated for S235JR only on F3-4_ferrous!
+        f34 = skel[skel['Input_FlowID'] == 'F3-4_ferrous']
+        assert set(f34['Input_layer']) == {'material'}
+        assert set(f34['TC_target_key']) == {'S235JR'}, f'Reachability pruning failed: {set(f34["TC_target_key"])}'
+        # hpRefrigerant routed to F2-0_refrig must NOT appear in F2-3 shredding
+        f23 = skel[skel['Input_FlowID'] == 'F2-3']
+        assert 'hpRefrigerant' not in set(f23['Input_layer_key'])
+        # Level-change detection flags old product->material rows vs new component->material
+        changed = make_skeleton.left_by_a_level_change(existing, skel)
+        assert any('F2-3 -> F3-4_ferrous' in line for line in changed), changed
+
+
+def test_metal_wheel_tc_type_and_material_fate() -> None:
+    """
+    Task 1 check (UNEP 2013 Metal Wheel + Recovery vs. Retention TCs):
+      - `metal_wheel.csv` loads cleanly and covers core carrier systems.
+      - `infer_carrier_system` & `infer_tc_type` separate `recovery` (base metal
+        or dedicated byproduct stream) from `retention` (alloying element inside
+        base-metal alloy stream) purely from DB tables.
+      - `validate_inputs.check()` warns on Ring-4 thermodynamic violations
+        (e.g., Nd or Al recovered in EAF steelmaking) and tramp elements (Cu in
+        Fe_steel, Fe in Al_remelting), and rejects invalid `tc_type` values.
+      - `make_skeleton.build(..., use_metal_wheel=True)` auto-populates `tc_type`
+        and Ring-4 thermodynamic zeros (`0.0` recovered / `1.0` slag).
+      - `report.write()` separates `separately recovered` vs `retained in alloy`
+        on `Recovered` and closes `Material fate` (`circular + handoff + loss ==
+        total entering mass`) to `< 1e-12`.
+    """
+    from tools import make_skeleton
+
+    full_db = read_full_database(DEFAULT_DB_DIR)
+    mw = full_db.metal_wheel
+    assert list(mw.columns) == METAL_WHEEL_COLUMNS
+    assert {'Fe_steel', 'Cu_smelting', 'Al_remelting', 'Zn_smelting', 'Pb_smelting'} <= set(mw['carrier_system'])
+    assert set(mw['default_tc_type']) <= set(TC_TYPES)
+
+    # Zero-hardcoding carrier inference & Metal Wheel lookup
+    assert infer_carrier_system('Steelmaking (BOF & EAF)', 'EAF', keyed_at='element') == 'Fe_steel'
+    assert infer_carrier_system('Cu - smelting & refining', 'smelter', keyed_at='element') == 'Cu_smelting'
+    assert infer_carrier_system('Al - remelting & refining', 'remelter', keyed_at='element') == 'Al_remelting'
+    assert infer_carrier_system('Shredding & sorting', 'shredder', keyed_at='material') == ''
+    assert infer_carrier_system('Depollution & dismantling', 'manual', keyed_at='component') == ''
+
+    assert infer_tc_type('recovered', 'Fe', 'element', 'steel', process='Steelmaking (BOF & EAF)') == 'recovery'
+    assert infer_tc_type('recovered', 'Cr', 'element', 'steel', process='Steelmaking (BOF & EAF)') == 'retention'
+    assert infer_tc_type('recovered', 'Zn', 'element', 'zn', process='Steelmaking (BOF & EAF)') == 'recovery'
+    assert infer_tc_type('recovered', 'Si', 'element', 'al_stream', process='Al - remelting & refining') == 'retention'
+    assert infer_tc_type('recovered', 'In', 'element', 'in', process='Cu - smelting & refining') == 'recovery'
+    assert infer_tc_type('loss', 'Al', 'element', 'slag', process='Steelmaking (BOF & EAF)') == 'loss'
+    assert infer_tc_type('handoff', 'hpPCB', 'component', 'pcb', process='Depollution') == 'routing'
+
+    # Alloy grade resolves via material_rules -> Metal Wheel without hardcoding
+    mw_grade = lookup_metal_wheel('Fe_steel', 'S235JR', 'material')
+    assert mw_grade is not None and mw_grade['element'] == 'Fe' and mw_grade['default_tc_type'] == 'recovery'
+
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / 'metal_wheel_case'
+        inp = folder / 'input_data'
+        inp.mkdir(parents=True, exist_ok=True)
+
+        # 1000 kg unit with steel alloy (Fe, Cr, Zn, Cu, Nd) + handoff PCB
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/Flow ID': 'F1-2', 'Substance_main_parent': 'Unit', 'Value': 1000.0, 'Unit': 'kg'},
+        ]).to_csv(inp / 'inputs.csv', index=False)
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'steelFrame', 'Layer 3': '', 'Layer 4': '', 'Value': 0.90},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'ctrlPCB', 'Layer 3': '', 'Layer 4': '', 'Value': 0.10},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'steelFrame', 'Layer 3': 'galvSteel', 'Layer 4': '', 'Value': 1.00},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'steelFrame', 'Layer 3': 'galvSteel', 'Layer 4': 'Fe', 'Value': 0.80},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'steelFrame', 'Layer 3': 'galvSteel', 'Layer 4': 'Cr', 'Value': 0.10},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'steelFrame', 'Layer 3': 'galvSteel', 'Layer 4': 'Zn', 'Value': 0.05},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'steelFrame', 'Layer 3': 'galvSteel', 'Layer 4': 'Cu', 'Value': 0.03},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'steelFrame', 'Layer 3': 'galvSteel', 'Layer 4': 'Nd', 'Value': 0.02},
+        ]).to_csv(inp / 'composition.csv', index=False)
+
+        procs = pd.DataFrame([
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F2-3_ferrous', 'process': 'Depollution', 'technology': 'manual', 'keyed_at': 'component', 'role': 'intermediate'},
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F2-0_pcb', 'process': 'Depollution', 'technology': 'manual', 'keyed_at': 'component', 'role': 'handoff'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Output_FlowID': 'F4-0_steel', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'element', 'role': 'recovered'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Output_FlowID': 'F4-0_Zn', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'element', 'role': 'recovered'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Output_FlowID': 'F4-0_slag', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'element', 'role': 'loss'},
+        ])
+
+        tcs = pd.DataFrame([
+            # Depollution (routing)
+            {'Input_FlowID': 'F1-2', 'Input_layer': 'product', 'Input_layer_key': 'Unit', 'Output_FlowID': 'F2-3_ferrous', 'TC_target_layer': 'component', 'TC_target_key': 'steelFrame', 'value': 1.0, 'value_min': 1.0, 'value_max': 1.0, 'process': 'Depollution', 'technology': 'manual', 'source': 'test', 'tc_type': 'routing'},
+            {'Input_FlowID': 'F1-2', 'Input_layer': 'product', 'Input_layer_key': 'Unit', 'Output_FlowID': 'F2-0_pcb', 'TC_target_layer': 'component', 'TC_target_key': 'steelFrame', 'value': 0.0, 'value_min': 0.0, 'value_max': 0.0, 'process': 'Depollution', 'technology': 'manual', 'source': 'test', 'tc_type': 'routing'},
+            {'Input_FlowID': 'F1-2', 'Input_layer': 'product', 'Input_layer_key': 'Unit', 'Output_FlowID': 'F2-3_ferrous', 'TC_target_layer': 'component', 'TC_target_key': 'ctrlPCB', 'value': 0.0, 'value_min': 0.0, 'value_max': 0.0, 'process': 'Depollution', 'technology': 'manual', 'source': 'test', 'tc_type': 'routing'},
+            {'Input_FlowID': 'F1-2', 'Input_layer': 'product', 'Input_layer_key': 'Unit', 'Output_FlowID': 'F2-0_pcb', 'TC_target_layer': 'component', 'TC_target_key': 'ctrlPCB', 'value': 1.0, 'value_min': 1.0, 'value_max': 1.0, 'process': 'Depollution', 'technology': 'manual', 'source': 'test', 'tc_type': 'routing'},
+            # EAF Steelmaking (recovery vs retention vs loss)
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_steel', 'TC_target_layer': 'element', 'TC_target_key': 'Fe', 'value': 0.95, 'value_min': 0.93, 'value_max': 0.97, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'recovery'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_Zn', 'TC_target_layer': 'element', 'TC_target_key': 'Fe', 'value': 0.0, 'value_min': 0.0, 'value_max': 0.0, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'recovery'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_slag', 'TC_target_layer': 'element', 'TC_target_key': 'Fe', 'value': 0.05, 'value_min': 0.03, 'value_max': 0.07, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'loss'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_steel', 'TC_target_layer': 'element', 'TC_target_key': 'Cr', 'value': 0.80, 'value_min': 0.75, 'value_max': 0.85, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'retention'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_Zn', 'TC_target_layer': 'element', 'TC_target_key': 'Cr', 'value': 0.0, 'value_min': 0.0, 'value_max': 0.0, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'recovery'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_slag', 'TC_target_layer': 'element', 'TC_target_key': 'Cr', 'value': 0.20, 'value_min': 0.15, 'value_max': 0.25, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'loss'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_steel', 'TC_target_layer': 'element', 'TC_target_key': 'Zn', 'value': 0.0, 'value_min': 0.0, 'value_max': 0.0, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'retention'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_Zn', 'TC_target_layer': 'element', 'TC_target_key': 'Zn', 'value': 0.85, 'value_min': 0.80, 'value_max': 0.90, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'recovery'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_slag', 'TC_target_layer': 'element', 'TC_target_key': 'Zn', 'value': 0.15, 'value_min': 0.10, 'value_max': 0.20, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'loss'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_steel', 'TC_target_layer': 'element', 'TC_target_key': 'Cu', 'value': 0.95, 'value_min': 0.90, 'value_max': 0.98, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'retention'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_Zn', 'TC_target_layer': 'element', 'TC_target_key': 'Cu', 'value': 0.0, 'value_min': 0.0, 'value_max': 0.0, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'recovery'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_slag', 'TC_target_layer': 'element', 'TC_target_key': 'Cu', 'value': 0.05, 'value_min': 0.02, 'value_max': 0.10, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'lit', 'tc_type': 'loss'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_steel', 'TC_target_layer': 'element', 'TC_target_key': 'Nd', 'value': 0.0, 'value_min': 0.0, 'value_max': 0.0, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'MW', 'tc_type': 'recovery'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_Zn', 'TC_target_layer': 'element', 'TC_target_key': 'Nd', 'value': 0.0, 'value_min': 0.0, 'value_max': 0.0, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'MW', 'tc_type': 'recovery'},
+            {'Input_FlowID': 'F2-3_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'galvSteel', 'Output_FlowID': 'F4-0_slag', 'TC_target_layer': 'element', 'TC_target_key': 'Nd', 'value': 1.0, 'value_min': 1.0, 'value_max': 1.0, 'process': 'Steelmaking', 'technology': 'EAF', 'source': 'MW', 'tc_type': 'loss'},
+        ])
+        _write_case_xlsx(folder, procs, tcs)
+
+        # Validation passes with 0 errors and flags Cu in Fe_steel as tramp_element WARNING
+        problems = validate_check(str(folder))
+        errors = [p for p in problems if p.severity == 'ERROR']
+        assert not errors, [str(e) for e in errors]
+        assert any(p.severity == 'WARNING' and 'tramp element' in p.message and 'Cu' in p.message for p in problems), \
+            f'Expected Cu tramp-element warning, got {problems}'
+
+        # Ring-4 violation test: putting Nd (Ring 4) into F4-0_steel triggers WARNING
+        bad_tcs = tcs.copy()
+        bad_tcs.loc[(bad_tcs['TC_target_key'] == 'Nd') & (bad_tcs['Output_FlowID'] == 'F4-0_steel'), 'value'] = 0.50
+        findings = check_metal_wheel_tcs(bad_tcs, processes=procs)
+        assert any(f['kind'] == 'ring4_violation' and f['element'] == 'Nd' for f in findings), findings
+
+        # Skeleton with --metal-wheel auto-populates tc_type and Ring-4 zeros for Nd!
+        skel_mw = make_skeleton.build(str(folder), use_metal_wheel=True)
+        assert 'tc_type' in skel_mw.columns
+        nd_steel = skel_mw[(skel_mw['TC_target_key'] == 'Nd') & (skel_mw['Output_FlowID'] == 'F4-0_steel')]
+        nd_slag = skel_mw[(skel_mw['TC_target_key'] == 'Nd') & (skel_mw['Output_FlowID'] == 'F4-0_slag')]
+        cr_steel = skel_mw[(skel_mw['TC_target_key'] == 'Cr') & (skel_mw['Output_FlowID'] == 'F4-0_steel')]
+        assert float(nd_steel['value'].iloc[0]) == 0.0 and float(nd_slag['value'].iloc[0]) == 1.0
+        assert cr_steel['tc_type'].iloc[0] == 'retention'
+
+        # Monte Carlo + report workbook separates recovery vs retention & closes Material fate!
+        params = Params()
+        params.run.data_folder = str(folder)
+        params.run.years = ''
+        params.run.scenario = ''
+        run = solve_draws(str(folder), LAYERS, draws=200, seed=0, scenario='', years='')
+        assert 'tc_type' in run.tcs.columns
+        summary = run.keys.copy()
+        summary['mean'] = run.values.mean(axis=1)
+        summary['p2_5'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.025)))
+        summary['p50'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.50)))
+        summary['p97_5'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.975)))
+        summary['deterministic'] = summary['mean']
+        comp = pd.read_csv(inp / 'composition.csv', keep_default_na=False)
+        wb_path = Path(tmp) / 'mw_results.xlsx'
+        sheets = write_report_workbook(str(wb_path), params, run, summary, run.tcs, comp, case=str(folder))
+        assert 'Material fate' in sheets
+
+        rec_df = pd.read_excel(wb_path, sheet_name='Recovered').set_index('resource')
+        fate_df = pd.read_excel(wb_path, sheet_name='Material fate').set_index('resource')
+        contrib_df = pd.read_excel(wb_path, sheet_name='Contributions')
+
+        # Fe and Zn are separately recovered; Cr and Cu are retained in steel alloy!
+        assert rec_df.loc['Fe', 'separately recovered'] > 650.0 and rec_df.loc['Fe', 'retained in alloy'] == 0.0
+        assert rec_df.loc['Zn', 'separately recovered'] > 30.0 and rec_df.loc['Zn', 'retained in alloy'] == 0.0
+        assert rec_df.loc['Cr', 'separately recovered'] == 0.0 and rec_df.loc['Cr', 'retained in alloy'] > 60.0
+        assert rec_df.loc['Cu', 'separately recovered'] == 0.0 and rec_df.loc['Cu', 'retained in alloy'] > 20.0
+        assert 'tc type' in contrib_df.columns
+
+        # Exact mass conservation across Material fate (< 1e-12):
+        #   Fe(720) + Cr(90) + Zn(45) + Cu(27) + Nd(18) + ctrlPCB(100) = 1000.0 kg!
+        total_terminal = float(fate_df['total terminal'].sum())
+        assert abs(total_terminal - 1000.0) < 1e-9, f'Material fate total={total_terminal} != 1000.0'
+        assert abs(float(fate_df.loc['Nd', 'lost']) - 18.0) < 1e-9
+        assert abs(float(fate_df.loc['ctrlPCB', 'handed off']) - 100.0) < 1e-9
+        closure_err = (
+            fate_df['total circular'] + fate_df['handed off'] + fate_df['lost'] - fate_df['total terminal']
+        ).abs().max()
+        assert closure_err < 1e-12, f'Material fate closure error={closure_err}'
 
 
 def main() -> int:
