@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlparse
 
 from src import webapp_backend as backend
 from src.bootstrap import project_root
+from src.version_history import ConflictError
 
 ROOT = Path(project_root()).resolve()
 STATIC_DIR = Path(__file__).resolve().parent / 'webapp_static'
@@ -124,6 +125,9 @@ class RecoveryHandler(BaseHTTPRequestHandler):
             if path == '/api/wizard/templates':
                 self._send_json(backend.get_wizard_templates())
                 return
+            if path == '/api/wizard/processes':
+                self._send_json(backend.get_process_catalog())
+                return
             if path == '/api/tcs':
                 self._send_json(backend.get_tcs(q('case'), q('sheet', 'TCs')))
                 return
@@ -139,6 +143,12 @@ class RecoveryHandler(BaseHTTPRequestHandler):
             if path == '/api/results':
                 self._send_json(backend.get_results(study_id=q('study', ''), case_folder=q('case', '')))
                 return
+            if path == '/api/history':
+                self._send_json(backend.get_history(q('kind', ''), q('target', '')))
+                return
+            if path == '/api/history/preview':
+                self._send_json(backend.preview_history(q('kind', ''), q('target', ''), q('id', '')))
+                return
             if path == '/api/figure':
                 rel = q('path', '')
                 target = backend.safe_repo_path(rel)
@@ -152,6 +162,16 @@ class RecoveryHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json({'error': f'Unknown route: {path}'}, status=HTTPStatus.NOT_FOUND)
+        except ConflictError as err:
+            self._send_json(
+                {
+                    'error': str(err),
+                    'conflict': True,
+                    'disk_mtime': err.disk_mtime,
+                    'disk_time_str': err.disk_time_str,
+                },
+                status=HTTPStatus.CONFLICT,
+            )
         except PermissionError as err:
             self._send_json({'error': str(err)}, status=HTTPStatus.FORBIDDEN)
         except (FileNotFoundError, KeyError) as err:
@@ -182,6 +202,10 @@ class RecoveryHandler(BaseHTTPRequestHandler):
                     body.get('upstream_root', '../RAWCLICStockAndFlow'),
                     body.get('upstream_dir', ''),
                     body.get('scenario', ''),
+                    flow=body.get('flow', ''),
+                    inflow_flow_id=body.get('inflow_flow_id', 'F_collected'),
+                    child_layer=body.get('child_layer', 'material'),
+                    material_suffix=body.get('material_suffix', ''),
                 ))
                 return
             if path == '/api/wizard/create':
@@ -193,12 +217,16 @@ class RecoveryHandler(BaseHTTPRequestHandler):
                     body.get('sheet', 'TCs'),
                     body.get('rows', []),
                     body.get('columns'),
+                    expected_mtime=body.get('expected_mtime'),
+                    force=bool(body.get('force', False)),
                 ))
                 return
             if path == '/api/tcs/autofill':
                 self._send_json(backend.autofill_tcs(
                     body.get('case', ''),
                     metal_wheel_zeros=bool(body.get('metal_wheel_zeros', True)),
+                    expected_mtime=body.get('expected_mtime'),
+                    force=bool(body.get('force', False)),
                 ))
                 return
             if path == '/api/database/translation':
@@ -208,6 +236,44 @@ class RecoveryHandler(BaseHTTPRequestHandler):
                     body.get('raw_name', ''),
                     body.get('display_name', ''),
                     body.get('notes', ''),
+                    expected_mtime=body.get('expected_mtime'),
+                    force=bool(body.get('force', False)),
+                ))
+                return
+            if path == '/api/database/row':
+                self._send_json(backend.save_database_row(
+                    body.get('table', ''),
+                    body.get('row', {}),
+                    scope=body.get('scope', 'public'),
+                    mode=body.get('mode', 'add'),
+                    original_key=body.get('original_key'),
+                    expected_mtime=body.get('expected_mtime'),
+                    force=bool(body.get('force', False)),
+                    expert_unlock=bool(body.get('expert_unlock', False)),
+                ))
+                return
+            if path == '/api/database/row/delete':
+                self._send_json(backend.remove_database_row(
+                    body.get('table', ''),
+                    body.get('row_key', {}),
+                    scope=body.get('scope', 'public'),
+                    expected_mtime=body.get('expected_mtime'),
+                    force=bool(body.get('force', False)),
+                    expert_unlock=bool(body.get('expert_unlock', False)),
+                ))
+                return
+            if path == '/api/history/restore':
+                self._send_json(backend.restore_history(
+                    body.get('kind', ''),
+                    body.get('target', ''),
+                    body.get('snapshot_id', ''),
+                ))
+                return
+            if path == '/api/history/snapshot':
+                self._send_json(backend.create_manual_checkpoint(
+                    body.get('kind', ''),
+                    body.get('target', ''),
+                    body.get('label', ''),
                 ))
                 return
             if path == '/api/run':
@@ -235,6 +301,16 @@ class RecoveryHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json({'error': f'Unknown endpoint: {path}'}, status=HTTPStatus.NOT_FOUND)
+        except ConflictError as err:
+            self._send_json(
+                {
+                    'error': str(err),
+                    'conflict': True,
+                    'disk_mtime': err.disk_mtime,
+                    'disk_time_str': err.disk_time_str,
+                },
+                status=HTTPStatus.CONFLICT,
+            )
         except PermissionError as err:
             self._send_json({'error': str(err)}, status=HTTPStatus.FORBIDDEN)
         except FileExistsError as err:

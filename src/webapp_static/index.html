@@ -33,7 +33,7 @@
   </header>
 
   <main class="container">
-    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite" title="Click to dismiss"></div>
 
     <!-- ================================================================ -->
     <!-- TAB 1: NEW STUDY WIZARD (Front-and-Center!)                      -->
@@ -129,8 +129,12 @@
         <!-- Tier A -->
         <div id="wiz-tier-local">
           <div class="info-bar">
-            <span>Upload exported CSVs from Excel or your Stock-and-Flow model (comma or semicolon separated). Want to test the wizard first?</span>
-            <button class="btn btn-secondary btn-sm" id="btn-load-demo-csv">Load Sample Demo Dataset</button>
+            <span>Upload CSVs or paste directly from Excel (comma, semicolon, or tab-separated). Need a starter format?</span>
+            <div class="head-actions">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-dl-inputs-tpl">Download inputs.csv Template</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-dl-comp-tpl">Download composition.csv Template</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-load-demo-csv">Load Sample Demo Dataset</button>
+            </div>
           </div>
           <div class="grid-2">
             <div class="upload-box">
@@ -215,6 +219,7 @@
           </div>
           <button class="btn btn-secondary" id="btn-apply-template">Load Template</button>
           <button class="btn btn-outline" id="btn-add-proc-row">+ Add Process Arrow</button>
+          <button class="btn btn-outline" id="btn-wiz-undo" disabled title="Undo last flowsheet change">↶ Undo</button>
         </div>
         <p class="muted small" id="wiz-template-desc"></p>
 
@@ -242,9 +247,121 @@
               </div>
             </div>
           </div>
-          <div class="flow-viewport" id="wiz-flow-viewport" title="Drag to pan · Scroll to move · Ctrl/Cmd + Scroll to zoom">
+          <div class="flow-viewport" id="wiz-flow-viewport" title="Click any node to attach/switch processes · Drag to pan · Ctrl/Cmd + Scroll to zoom">
             <div class="flow-canvas" id="wiz-flow-canvas">
               <svg id="wiz-flow-svg" class="flow-svg"></svg>
+            </div>
+          </div>
+          <div class="node-pill-bar" id="wiz-node-pills"></div>
+          <div class="graph-sanity-bar" id="wiz-graph-sanity"></div>
+        </div>
+
+        <!-- Phase C: Interactive Node Inspector (Attach Predefined, Switch/Branch Route, or Create Custom Process) -->
+        <div id="node-inspector" class="node-inspector hidden">
+          <div class="ni-head">
+            <div class="ni-title-group">
+              <span class="badge badge-info">Selected Stock / Flow</span>
+              <strong id="ni-node-name"></strong>
+              <span class="badge badge-idle" id="ni-node-role"></span>
+              <span class="small muted" id="ni-node-outgoing"></span>
+            </div>
+            <button type="button" class="btn btn-outline btn-xs" id="btn-ni-close">Close</button>
+          </div>
+
+          <div class="subtabs ni-tabs" id="ni-mode-tabs">
+            <button type="button" class="subtab active" data-nimode="attach">1. Attach Predefined Process (DB)</button>
+            <button type="button" class="subtab" data-nimode="route">2. Switch or Branch Alternative Route</button>
+            <button type="button" class="subtab" data-nimode="custom">3. Create New Custom Process</button>
+          </div>
+
+          <!-- Mode 1: Attach Predefined Process from Common DB -->
+          <div id="ni-pane-attach" class="ni-pane">
+            <div class="grid-3">
+              <div class="field span-2">
+                <label for="ni-db-proc">Choose Predefined Process from <code>processes.csv</code></label>
+                <select id="ni-db-proc"></select>
+                <small class="hint" id="ni-db-proc-meta"></small>
+              </div>
+              <div class="field">
+                <label for="ni-db-keyed">Keyed At Layer</label>
+                <select id="ni-db-keyed"></select>
+              </div>
+            </div>
+            <div id="ni-db-outputs-wrap" class="ni-outputs-box">
+              <div class="small" style="font-weight:700;margin-bottom:6px;">Output Flow Arrows to Add from <code id="ni-attach-src"></code>:</div>
+              <div id="ni-db-outputs" class="ni-outputs-list"></div>
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-ni-attach">+ Attach Predefined Process</button>
+            </div>
+          </div>
+
+          <!-- Mode 2: Switch or Branch Competing Alternative Technology / Route -->
+          <div id="ni-pane-route" class="ni-pane hidden">
+            <p class="small muted" id="ni-route-current" style="margin:0 0 10px;"></p>
+            <div class="grid-2">
+              <div class="field">
+                <label for="ni-alt-proc">Alternative Technology / Route (from <code>processes.csv</code>)</label>
+                <select id="ni-alt-proc"></select>
+                <small class="hint" id="ni-alt-proc-meta"></small>
+              </div>
+              <div class="field">
+                <label for="ni-branch-prefix">Branch Flow Suffix (used when adding parallel route)</label>
+                <input type="text" id="ni-branch-prefix" placeholder="e.g. alt_pyro or route2" />
+                <small class="hint">Creates a parallel intermediate branch leaving this flow so both routes coexist.</small>
+              </div>
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn btn-primary btn-sm" id="btn-ni-replace">Replace Existing Route</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-ni-branch">+ Add Parallel Alternative Route (Branch)</button>
+            </div>
+          </div>
+
+          <!-- Mode 3: Create New Custom Process (+ Optional Save to Common DB) -->
+          <div id="ni-pane-custom" class="ni-pane hidden">
+            <div class="grid-3">
+              <div class="field">
+                <label for="ni-cust-proc">Process Name *</label>
+                <input type="text" id="ni-cust-proc" placeholder="e.g. magnet_hpms" />
+              </div>
+              <div class="field">
+                <label for="ni-cust-tech">Technology</label>
+                <input type="text" id="ni-cust-tech" placeholder="e.g. hydrogen_decrepitation" />
+              </div>
+              <div class="field">
+                <label for="ni-cust-disp">Plain-English Display Name *</label>
+                <input type="text" id="ni-cust-disp" placeholder="e.g. Magnet HPMS Recycling" />
+              </div>
+            </div>
+            <div class="grid-4">
+              <div class="field">
+                <label for="ni-cust-carrier">Metal Wheel Carrier</label>
+                <select id="ni-cust-carrier"></select>
+              </div>
+              <div class="field">
+                <label for="ni-cust-keyed">Keyed At</label>
+                <select id="ni-cust-keyed"></select>
+              </div>
+              <div class="field">
+                <label for="ni-cust-out-main">Main Output Flow *</label>
+                <input type="text" id="ni-cust-out-main" placeholder="e.g. F_magnet_rec" />
+              </div>
+              <div class="field">
+                <label for="ni-cust-role">Main Output Role</label>
+                <select id="ni-cust-role"></select>
+              </div>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="ni-cust-out-loss">Loss / Residue Output Flow (optional, recommended for mass balance)</label>
+                <input type="text" id="ni-cust-out-loss" placeholder="e.g. F_magnet_loss (leave blank to omit)" />
+              </div>
+              <div class="field align-end">
+                <label class="check-row"><input type="checkbox" id="ni-cust-save-db" checked /> <span id="ni-cust-save-db-label">Also save new process to Common Database (<code>processes.csv</code>)</span></label>
+              </div>
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn btn-success btn-sm" id="btn-ni-custom-add">+ Add Custom Process to Flowsheet</button>
             </div>
           </div>
         </div>
@@ -277,6 +394,7 @@
       <div class="card wizard-pane" data-step-pane="4">
         <h3>Step 4 — Auto-Fill Transfer Coefficients &amp; Create Study</h3>
         <div id="wiz-review-summary" class="summary-grid"></div>
+        <div id="wiz-readiness" class="readiness-box"></div>
 
         <div class="grid-2">
           <div class="field">
@@ -367,7 +485,10 @@
             </select>
           </div>
           <div class="field align-end">
-            <button class="btn btn-primary" id="btn-save-settings">Save Settings to params.xlsx</button>
+            <div class="head-actions" style="justify-content:flex-end;align-items:center;">
+              <span id="run-settings-dirty" class="badge badge-warn hidden">Unsaved settings</span>
+              <button class="btn btn-primary" id="btn-save-settings">Save Settings to params.xlsx</button>
+            </div>
           </div>
         </div>
       </div>
@@ -413,6 +534,12 @@
             <button class="btn btn-primary btn-sm btn-stage" data-stage="04">Run 04</button>
           </div>
           <div class="stage-card">
+            <div class="stage-num">05</div>
+            <strong>Combine</strong>
+            <p>Combine multi-case streams per draw.</p>
+            <button class="btn btn-outline btn-sm btn-stage" data-stage="05">Run 05</button>
+          </div>
+          <div class="stage-card">
             <div class="stage-num">99</div>
             <strong>Verify Code</strong>
             <p>Run all automated V&amp;V code test suites.</p>
@@ -441,9 +568,10 @@
           <p class="muted">Review or edit TCs with live group sum-to-1 checks, soft-grey <code>auto (1 - others)</code> residual rows, colour-coded provenance, and live UNEP Metal Wheel checks.</p>
         </div>
         <div class="head-actions">
+          <button class="btn btn-outline btn-sm" id="btn-tc-history" title="Inspect automatic backups, compare diffs, and restore any prior version">⏱ Version History <span class="count-pill" id="tc-history-badge">0</span></button>
           <button class="btn btn-outline btn-sm" id="btn-tc-open-excel">Open case.xlsx in Excel</button>
           <button class="btn btn-secondary btn-sm" id="btn-tc-autofill">Auto-Fill Blanks from DB + Metal Wheel</button>
-          <button class="btn btn-primary btn-sm" id="btn-tc-save">Save Changes to case.xlsx</button>
+          <button class="btn btn-primary btn-sm" id="btn-tc-save">Save &amp; Sync to case.xlsx</button>
         </div>
       </div>
 
@@ -452,6 +580,10 @@
           <div class="field">
             <label for="tc-study">Study</label>
             <select id="tc-study"></select>
+          </div>
+          <div class="field hidden" id="tc-case-wrap">
+            <label for="tc-case">Case / Sub-stream</label>
+            <select id="tc-case"></select>
           </div>
           <div class="field">
             <label for="tc-sheet">Sheet</label>
@@ -478,6 +610,17 @@
           </div>
         </div>
 
+        <div id="tc-draft-bar" class="draft-bar hidden" role="status" aria-live="polite">
+          <div class="draft-bar-text">
+            <span class="badge badge-warn" id="tc-draft-count">0 unsaved changes</span>
+            <span>Edits stay in a safe draft until you save. Every save creates an automatic backup first.</span>
+          </div>
+          <div class="head-actions">
+            <button class="btn btn-outline btn-sm" id="btn-tc-draft-discard">Discard Draft</button>
+            <button class="btn btn-primary btn-sm" id="btn-tc-draft-save">Save &amp; Sync to case.xlsx</button>
+          </div>
+        </div>
+
         <div id="tc-stats" class="kpi-strip"></div>
         <div id="tc-mw-banner" class="alert alert-warn hidden"></div>
 
@@ -496,6 +639,7 @@
                 <th>tc_type</th>
                 <th>Provenance</th>
                 <th>Source / Estimation</th>
+                <th title="Promote this TC row to the Common Database">DB</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -511,9 +655,11 @@
       <div class="page-head">
         <div>
           <h2>Common Database, Translations &amp; UNEP Metal Wheel</h2>
-          <p class="muted">Explore all 7 canonical tables (metals strictly first), inspect colour-coded TC provenance, or customize plain-English display names.</p>
+          <p class="muted">Explore, edit, and append across all 7 canonical tables (metals strictly first) with live validation, automatic backups, and instant <code>recovery_database.xlsx</code> sync.</p>
         </div>
         <div class="head-actions">
+          <button class="btn btn-primary btn-sm" id="btn-db-add">+ Add Transfer Coefficient</button>
+          <button class="btn btn-outline btn-sm" id="btn-db-history" title="Inspect automatic database backups, compare diffs, and restore any prior version">⏱ Version History <span class="count-pill" id="db-history-badge">0</span></button>
           <button class="btn btn-outline btn-sm" id="btn-db-open-excel">Open recovery_database.xlsx</button>
         </div>
       </div>
@@ -545,21 +691,28 @@
           </div>
         </div>
 
-        <div id="db-origin-pills" class="chip-row hidden"></div>
-        <p class="muted small" id="db-count-label"></p>
+        <div id="db-policy-bar" class="policy-bar">
+          <div class="policy-bar-text">
+            <span class="badge badge-info" id="db-policy-badge">Editable</span>
+            <span id="db-policy-note" class="small"></span>
+          </div>
+          <label id="db-mw-unlock-wrap" class="check-row small hidden">
+            <input type="checkbox" id="db-mw-unlock" />
+            <span>Unlock Expert Editing</span>
+          </label>
+        </div>
 
-        <!-- Quick translation editor (shown when translations table is selected) -->
-        <div id="trans-add-bar" class="info-bar hidden">
-          <select id="trans-scope-in">
-            <option value="material">material</option>
-            <option value="component">component</option>
-            <option value="flow">flow</option>
-            <option value="process">process</option>
-            <option value="product">product</option>
-          </select>
-          <input type="text" id="trans-raw-in" placeholder="Code name (e.g. CW024A)" />
-          <input type="text" id="trans-disp-in" placeholder="Plain-English label (e.g. Copper (CW024A))" />
-          <button class="btn btn-primary btn-sm" id="btn-save-trans">Save Label (manual)</button>
+        <div id="db-origin-pills" class="chip-row hidden"></div>
+        <div class="db-meta-bar">
+          <p class="muted small" id="db-count-label" style="margin:0;"></p>
+          <div class="db-limit-wrap">
+            <label for="db-limit" class="small muted">Rows:</label>
+            <select id="db-limit">
+              <option value="250" selected>Show 250</option>
+              <option value="500">Show 500</option>
+              <option value="1000">Show 1,000</option>
+            </select>
+          </div>
         </div>
 
         <div class="table-wrap tall">
@@ -591,6 +744,10 @@
           <div class="field grow">
             <label for="res-study">Study</label>
             <select id="res-study"></select>
+          </div>
+          <div class="field hidden" id="res-case-wrap">
+            <label for="res-case">Case / Sub-stream</label>
+            <select id="res-case"></select>
           </div>
           <div class="field align-end">
             <button class="btn btn-outline btn-sm" id="btn-res-refresh">Refresh Results</button>
@@ -636,6 +793,76 @@
         <button class="btn btn-ghost-light btn-sm" id="lightbox-close">Close (Esc)</button>
       </div>
       <img id="lightbox-img" src="" alt="Full resolution figure" />
+    </div>
+  </div>
+
+  <!-- Slide-Over Version History & Safe Restore Drawer -->
+  <div id="history-backdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="hist-title">
+    <aside class="drawer-panel">
+      <div class="drawer-head">
+        <div>
+          <h3 id="hist-title">Version History &amp; Safe Restore</h3>
+          <p class="drawer-sub" id="hist-target-label"></p>
+        </div>
+        <button class="btn btn-ghost-light btn-sm" id="hist-close">Close (Esc)</button>
+      </div>
+      <div class="drawer-body">
+        <div class="info-bar" style="margin-bottom:12px;">
+          <span class="small">Every save creates a local <code>.history/*.zip</code> backup (up to 30 kept). Restoring an older version always snapshots your current files first so any restore can be undone in one click.</span>
+        </div>
+        <div class="checkpoint-bar">
+          <input type="text" id="hist-checkpoint-label" placeholder="Checkpoint label (e.g. Before smelter edit)" />
+          <button class="btn btn-secondary btn-sm" id="btn-hist-checkpoint">+ Save Checkpoint</button>
+        </div>
+        <div id="hist-list" class="snap-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Slide-Over Database Row Add / Edit Drawer -->
+  <div id="db-editor-backdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="db-ed-title">
+    <aside class="drawer-panel drawer-wide">
+      <div class="drawer-head">
+        <div>
+          <h3 id="db-ed-title">Add Database Row</h3>
+          <p class="drawer-sub" id="db-ed-sub"></p>
+        </div>
+        <button class="btn btn-ghost-light btn-sm" id="db-ed-close">Close (Esc)</button>
+      </div>
+      <div class="drawer-body">
+        <div id="db-ed-alert" class="alert hidden"></div>
+        <div id="db-ed-protected-note" class="info-bar hidden"></div>
+        <div id="db-ed-proc-helper" class="field hidden">
+          <label for="db-ed-proc-picker">Quick-Fill Process from <code>processes.csv</code> (optional)</label>
+          <select id="db-ed-proc-picker"></select>
+        </div>
+        <div id="db-ed-prov-hint" class="prov-hint-bar hidden"></div>
+        <form id="db-ed-form" class="db-form-grid" novalidate></form>
+      </div>
+      <div class="drawer-footer">
+        <button type="button" class="btn btn-danger btn-sm hidden" id="btn-db-ed-delete">Delete Row</button>
+        <div class="head-actions">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-db-ed-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-db-ed-save">Save &amp; Sync Database</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- External-Edit Conflict Modal (HTTP 409) -->
+  <div id="conflict-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="conflict-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="conflict-title">External File Change Detected</h3>
+        <button class="btn btn-outline btn-xs" id="btn-conflict-x" title="Close">✕</button>
+      </div>
+      <p id="conflict-message" class="modal-msg"></p>
+      <p class="small muted">Tip: Even if you choose <strong>Overwrite with My Draft</strong>, the Web App automatically saves a backup snapshot of the current disk file first so nothing is lost.</p>
+      <div class="modal-actions">
+        <button class="btn btn-outline btn-sm" id="btn-conflict-cancel">Cancel</button>
+        <button class="btn btn-danger btn-sm" id="btn-conflict-overwrite">Overwrite with My Draft</button>
+        <button class="btn btn-primary btn-sm" id="btn-conflict-reload">Reload Latest from Disk (Recommended)</button>
+      </div>
     </div>
   </div>
 

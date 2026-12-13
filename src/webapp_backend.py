@@ -28,7 +28,7 @@ import uuid
 import numpy as np
 import pandas as pd
 
-from src import case_tables, source as source_module
+from src import case_tables, db_editor, source as source_module, wizard_intelligence
 from src.bootstrap import project_root, venv_python
 from src.figure_style import ESSENTIAL, ESSENTIAL_PER_RESOURCE, folder_for
 from src.mass_balance import RESOURCE
@@ -70,6 +70,19 @@ from src.sampling import (
     numeric_bounds,
 )
 from src.validate_inputs import check as validate_case_check
+from src.version_history import (
+    ConflictError,
+    TC_DIFF_COMPARE_COLS,
+    TC_DIFF_KEY_COLS,
+    case_mtime_info,
+    check_no_external_conflict,
+    compute_dataframe_diff,
+    create_snapshot,
+    db_mtime_info,
+    list_snapshots,
+    preview_restore_diff,
+    restore_snapshot,
+)
 
 ROOT = Path(project_root()).resolve()
 LOCAL_DB_DIR = ROOT / 'data' / 'raw' / 'database_local'
@@ -415,8 +428,19 @@ def reset_public_params() -> dict:
 #  New Study Wizard Backend
 # ----------------------------------------------------------------------
 
+def get_process_catalog() -> dict:
+    """Return enriched reusable processes from `processes.csv` (+ optional local overlay)."""
+    local_db = None if is_public_only() else (LOCAL_DB_DIR if LOCAL_DB_DIR.exists() else None)
+    items = wizard_intelligence.build_process_catalog(db_dir=DEFAULT_DB_DIR, local_db=local_db)
+    return {
+        'processes': items,
+        'count': len(items),
+        'carrier_systems': _carrier_systems(),
+    }
+
+
 def get_wizard_templates() -> dict:
-    """Return built-in flowsheet templates plus existing studies users can copy from."""
+    """Return built-in flowsheet templates, copyable studies, and enriched DB process catalog."""
     copyable = []
     for study in list_studies_detailed():
         folder = study['primary_folder']
@@ -436,6 +460,7 @@ def get_wizard_templates() -> dict:
             continue
     return {
         'templates': WIZARD_PROCESS_TEMPLATES + copyable,
+        'process_catalog': get_process_catalog()['processes'],
         'sample_inputs_csv': SAMPLE_DEMO_INPUTS_CSV,
         'sample_composition_csv': SAMPLE_DEMO_COMPOSITION_CSV,
     }
@@ -445,9 +470,17 @@ def _parse_csv_text(text: str, label: str) -> pd.DataFrame:
     raw = str(text or '').strip()
     if not raw:
         raise ValueError(f'{label} is empty.')
-    # Auto-detect semicolon vs comma CSV delimiter common in European Excel exports
+    # Auto-detect tab (direct Excel copy-paste), semicolon (EU Excel), or comma CSV delimiter
     first_line = raw.splitlines()[0]
-    sep = ';' if (first_line.count(';') > first_line.count(',')) else ','
+    tabs = first_line.count('\t')
+    semis = first_line.count(';')
+    commas = first_line.count(',')
+    if tabs > 0 and tabs >= max(semis, commas):
+        sep = '\t'
+    elif semis > commas:
+        sep = ';'
+    else:
+        sep = ','
     df = pd.read_csv(io.StringIO(raw), sep=sep, keep_default_na=False, na_values=[])
     df.columns = [str(c).strip() for c in df.columns]
     return df
@@ -524,6 +557,19 @@ def inspect_csv_upload(inputs_csv: str, composition_csv: str) -> dict:
             f'do not match Stock/ID in composition.csv ({comp_flows}).'
         )
 
+    analysis = None
+    if not errors:
+        local_db = None if is_public_only() else (LOCAL_DB_DIR if LOCAL_DB_DIR.exists() else None)
+        target_items = elements if deepest == 'element' else (materials if deepest == 'material' else components)
+        analysis = wizard_intelligence.analyze_inflow_materials(
+            target_items,
+            layer=deepest,
+            inflow_flow_id=flows[0] if flows else 'F1_collected',
+            components=components,
+            db_dir=DEFAULT_DB_DIR,
+            local_db=local_db,
+        )
+
     return {
         'ok': len(errors) == 0,
         'errors': errors,
@@ -541,13 +587,23 @@ def inspect_csv_upload(inputs_csv: str, composition_csv: str) -> dict:
             'deepest_layer': deepest,
             'rest_groups': len(rest_notes),
         },
+        'analysis': analysis,
         'preview_inputs': df_in.head(6).to_dict(orient='records'),
         'preview_composition': df_comp.head(8).to_dict(orient='records'),
     }
 
 
-def inspect_upstream_dir(upstream_root: str, upstream_dir: str, scenario: str = '') -> dict:
-    """Read-only inspection of a Tier-B upstream `.npy` folder."""
+def inspect_upstream_dir(
+    upstream_root: str,
+    upstream_dir: str,
+    scenario: str = '',
+    *,
+    flow: str = '',
+    inflow_flow_id: str = 'F_collected',
+    child_layer: str = 'material',
+    material_suffix: str = '',
+) -> dict:
+    """Read-only inspection of a Tier-B upstream `.npy` folder + material-mix DB coverage analysis."""
     base = Path(str(upstream_root or '../RAWCLICStockAndFlow').strip())
     if not base.is_absolute():
         base = (ROOT / base).resolve()
@@ -562,6 +618,37 @@ def inspect_upstream_dir(upstream_root: str, upstream_dir: str, scenario: str = 
     years_candidates = [p for p in npy_files if p.name == 'years.npy']
     years = np.load(years_candidates[0]).tolist() if years_candidates else []
     flows = sorted({p.parent.name for p in npy_files if p.name != 'years.npy'})
+
+    # Extract material/element stems from `.npy` filenames in the selected flow folder
+    chosen_flow = str(flow or '').strip()
+    relevant_npys = [
+        p for p in npy_files
+        if p.name != 'years.npy' and (not chosen_flow or p.parent.name == chosen_flow)
+    ]
+    if not relevant_npys:
+        relevant_npys = [p for p in npy_files if p.name != 'years.npy']
+    suffix = str(material_suffix or '').strip()
+    detected_mats: set[str] = set()
+    for p in relevant_npys:
+        stem = p.stem
+        if '__' in stem:
+            stem = stem.split('__')[-1]
+        if suffix and stem.endswith(suffix):
+            stem = stem[:-len(suffix)]
+        if stem and stem.lower() not in ('total', 'sum', 'years'):
+            detected_mats.add(stem)
+
+    analysis = None
+    if detected_mats:
+        local_db = None if is_public_only() else (LOCAL_DB_DIR if LOCAL_DB_DIR.exists() else None)
+        analysis = wizard_intelligence.analyze_inflow_materials(
+            sorted(detected_mats),
+            layer=str(child_layer or 'material').strip() or 'material',
+            inflow_flow_id=str(inflow_flow_id or 'F_collected').strip() or 'F_collected',
+            db_dir=DEFAULT_DB_DIR,
+            local_db=local_db,
+        )
+
     return {
         'ok': len(npy_files) > 0,
         'errors': [] if npy_files else [f'No .npy arrays found under {target}'],
@@ -570,6 +657,7 @@ def inspect_upstream_dir(upstream_root: str, upstream_dir: str, scenario: str = 
         'subfolders': scenarios[:20],
         'flows': flows[:20],
         'years': years[:15] if len(years) <= 15 else [years[0], '...', years[-1], f'({len(years)} years)'],
+        'analysis': analysis,
     }
 
 
@@ -816,7 +904,14 @@ def get_tcs(case_folder: str, sheet: str = 'TCs') -> dict:
     if sheet not in ('TCs', 'TCs_improved'):
         raise ValueError("Sheet must be 'TCs' or 'TCs_improved'.")
     if not case_tables.exists(str(case_path), sheet):
-        return {'exists': False, 'sheet': sheet, 'case': case_folder, 'rows': [], 'groups': [], 'mw_warnings': []}
+        inp_dir = case_path / 'input_data'
+        f_mtime, f_mtime_str = case_mtime_info(inp_dir)
+        return {
+            'exists': False, 'sheet': sheet, 'case': case_folder,
+            'file_mtime': f_mtime, 'file_mtime_str': f_mtime_str,
+            'history_count': len(list_snapshots('case', inp_dir)),
+            'rows': [], 'groups': [], 'mw_warnings': [],
+        }
 
     df = case_tables.read(str(case_path), sheet, dtype=str)
     processes = (
@@ -833,6 +928,12 @@ def get_tcs(case_folder: str, sheet: str = 'TCs') -> dict:
     if all(c in df.columns for c in RESOURCE):
         for gkey, grp in num.groupby(RESOURCE, dropna=False, sort=False):
             group_totals[gkey] = float(pd.to_numeric(grp['value'], errors='coerce').fillna(0.0).sum())
+
+    # Map (Input_FlowID, Output_FlowID) -> process output role for 1-click DB promote
+    role_map: dict[tuple[str, str], str] = {}
+    if not processes.empty and {'Input_FlowID', 'Output_FlowID', 'role'}.issubset(processes.columns):
+        for _, prow in processes.iterrows():
+            role_map[(str(prow['Input_FlowID']).strip(), str(prow['Output_FlowID']).strip())] = str(prow['role']).strip()
 
     rows_out = []
     for idx, row in df.iterrows():
@@ -875,6 +976,10 @@ def get_tcs(case_folder: str, sheet: str = 'TCs') -> dict:
         rec['_group_sum'] = None if np.isnan(gsum) else round(gsum, 6)
         rec['_group_ok'] = gok
         rec['_blank'] = val_raw == ''
+        rec['_output_role'] = role_map.get(
+            (str(row.get('Input_FlowID', '')).strip(), str(row.get('Output_FlowID', '')).strip()),
+            'loss' if 'loss' in str(row.get('Output_FlowID', '')).lower() else 'recovered',
+        )
         rows_out.append(rec)
 
     # Metal Wheel checks
@@ -895,11 +1000,16 @@ def get_tcs(case_folder: str, sheet: str = 'TCs') -> dict:
         pass
 
     unbalanced = sum(1 for v in group_totals.values() if abs(v - 1.0) > 1e-4)
+    inp_dir = case_path / 'input_data'
+    f_mtime, f_mtime_str = case_mtime_info(inp_dir)
     return {
         'exists': True,
         'sheet': sheet,
         'has_improved': case_tables.exists(str(case_path), 'TCs_improved'),
         'case': case_folder,
+        'file_mtime': f_mtime,
+        'file_mtime_str': f_mtime_str,
+        'history_count': len(list_snapshots('case', inp_dir)),
         'columns': list(df.columns),
         'rows': rows_out,
         'stats': {
@@ -914,13 +1024,32 @@ def get_tcs(case_folder: str, sheet: str = 'TCs') -> dict:
     }
 
 
-def save_tcs(case_folder: str, sheet: str, rows: list[dict], columns: list[str] | None = None) -> dict:
-    """Save edited TC rows back into `case.xlsx` with soft-grey auto formatting and floats."""
+def save_tcs(
+    case_folder: str,
+    sheet: str,
+    rows: list[dict],
+    columns: list[str] | None = None,
+    *,
+    expected_mtime: str | None = None,
+    force: bool = False,
+) -> dict:
+    """Save edited TC rows back into `case.xlsx` with conflict guard and auto-snapshot."""
     case_path = safe_repo_path(case_folder)
     if sheet not in ('TCs', 'TCs_improved'):
         raise ValueError("Sheet must be 'TCs' or 'TCs_improved'.")
     if not rows:
         raise ValueError('Cannot save an empty TC table.')
+
+    inp_dir = case_path / 'input_data'
+    cur_mtime, cur_human = case_mtime_info(inp_dir)
+    target_name = 'case.xlsx' if (inp_dir / 'case.xlsx').exists() else f'{sheet}.csv'
+    check_no_external_conflict(
+        cur_mtime,
+        cur_human,
+        expected_mtime,
+        label=f'{case_folder}/input_data/{target_name}',
+        force=force,
+    )
 
     existing = case_tables.read(str(case_path), sheet, dtype=str) if case_tables.exists(str(case_path), sheet) else None
     cols = list(columns or (list(existing.columns) if existing is not None else [k for k in rows[0] if not k.startswith('_')]))
@@ -937,15 +1066,55 @@ def save_tcs(case_folder: str, sheet: str, rows: list[dict], columns: list[str] 
         clean_rows.append(item)
 
     out_df = pd.DataFrame(clean_rows, columns=cols)
-    case_tables.write_sheet(str(case_path), sheet, out_df)
+    diff = compute_dataframe_diff(
+        existing,
+        out_df,
+        key_cols=TC_DIFF_KEY_COLS,
+        compare_cols=TC_DIFF_COMPARE_COLS,
+    )
+    snap = create_snapshot(
+        'case',
+        inp_dir,
+        label=f'Before saving {sheet}',
+        summary=diff['summary'],
+    )
+
+    if (inp_dir / f'{sheet}.csv').exists() and not (inp_dir / 'case.xlsx').exists():
+        out_df.to_csv(inp_dir / f'{sheet}.csv', index=False)
+    else:
+        case_tables.write_sheet(str(case_path), sheet, out_df)
     refreshed = get_tcs(case_folder, sheet)
     refreshed['saved'] = True
+    refreshed['diff_summary'] = diff['summary']
+    refreshed['snapshot_id'] = snap['snapshot_id'] if snap else ''
     return refreshed
 
 
-def autofill_tcs(case_folder: str, *, metal_wheel_zeros: bool = True) -> dict:
+def autofill_tcs(
+    case_folder: str,
+    *,
+    metal_wheel_zeros: bool = True,
+    expected_mtime: str | None = None,
+    force: bool = False,
+) -> dict:
     """Fill remaining blank TCs in `case.xlsx` from the common database (+ local overlay)."""
     case_path = safe_repo_path(case_folder)
+    inp_dir = case_path / 'input_data'
+    cur_mtime, cur_human = case_mtime_info(inp_dir)
+    check_no_external_conflict(
+        cur_mtime,
+        cur_human,
+        expected_mtime,
+        label=f'{case_folder}/input_data/case.xlsx',
+        force=force,
+    )
+    snap = create_snapshot(
+        'case',
+        inp_dir,
+        label='Before DB auto-fill',
+        summary='Automatic backup before filling blank TCs from Common Database',
+    )
+
     local_db = LOCAL_DB_DIR if _is_private_case_path(case_folder) and LOCAL_DB_DIR.exists() else None
     rep = fill_case_from_db(
         str(case_path),
@@ -969,6 +1138,7 @@ def autofill_tcs(case_folder: str, *, metal_wheel_zeros: bool = True) -> dict:
     }
     res = get_tcs(case_folder, 'TCs')
     res['autofill_summary'] = summary
+    res['snapshot_id'] = snap['snapshot_id'] if snap else ''
     return res
 
 
@@ -981,8 +1151,15 @@ def get_database_table(table: str, scope: str = 'public', query: str = '', origi
     if scope == 'local' and is_public_only():
         raise PermissionError('Local overlay is hidden in public-only mode.')
     db_dir = LOCAL_DB_DIR if scope == 'local' else DEFAULT_DB_DIR
+    schema = db_editor.get_table_schema(table, db_dir, fallback_db_dir=DEFAULT_DB_DIR)
     if not db_dir.exists():
-        return {'table': table, 'scope': scope, 'columns': [], 'rows': [], 'total': 0, 'filtered': 0, 'origin_counts': {}}
+        return {
+            'table': table, 'scope': scope, 'columns': [], 'rows': [],
+            'total': 0, 'filtered': 0, 'origin_counts': {},
+            'has_local_db': (not is_public_only()) and LOCAL_DB_DIR.exists(),
+            'file_mtime': '', 'file_mtime_str': '', 'history_count': 0,
+            'schema': schema,
+        }
 
     db = read_full_database(db_dir)
     mapping = {
@@ -1012,23 +1189,116 @@ def get_database_table(table: str, scope: str = 'public', query: str = '', origi
         filtered_df = filtered_df[mask]
 
     shown = filtered_df.head(max(1, min(int(limit), 1000)))
+    pk_cols = schema.get('pk_cols', [])
+    rows_out = []
+    for rec in shown.to_dict(orient='records'):
+        rec['_pk'] = {c: str(rec.get(c, '')).strip() for c in pk_cols}
+        rec['_protected'] = (
+            table == 'materials' and bool(str(rec.get('rawclic_materials_source', '')).strip())
+        )
+        rows_out.append(rec)
+    d_mtime, d_mtime_str = db_mtime_info(db_dir)
     return {
         'table': table,
         'scope': scope,
         'has_local_db': (not is_public_only()) and LOCAL_DB_DIR.exists(),
+        'file_mtime': d_mtime,
+        'file_mtime_str': d_mtime_str,
+        'history_count': len(list_snapshots('database', db_dir)),
+        'schema': schema,
         'columns': list(df.columns),
-        'rows': shown.to_dict(orient='records'),
+        'rows': rows_out,
         'total': total,
         'filtered': len(filtered_df),
         'origin_counts': origin_counts,
     }
 
 
-def save_translation(scope_db: str, trans_scope: str, raw_name: str, display_name: str, notes: str = '') -> dict:
+def save_database_row(
+    table: str,
+    row: dict,
+    *,
+    scope: str = 'public',
+    mode: str = 'add',
+    original_key: dict | None = None,
+    expected_mtime: str | None = None,
+    force: bool = False,
+    expert_unlock: bool = False,
+) -> dict:
+    """Validate, backup, and upsert one database row (public or local overlay)."""
+    if scope == 'local' and is_public_only():
+        raise PermissionError('Local overlay is hidden in public-only mode.')
+    if scope not in ('public', 'local'):
+        raise ValueError(f'Unknown database scope: {scope!r}')
+    db_dir = LOCAL_DB_DIR if scope == 'local' else DEFAULT_DB_DIR
+    return db_editor.upsert_database_row(
+        db_dir,
+        table,
+        row,
+        scope=scope,
+        mode=mode,
+        original_key=original_key,
+        expected_mtime=expected_mtime,
+        force=force,
+        expert_unlock=expert_unlock,
+        fallback_db_dir=DEFAULT_DB_DIR,
+    )
+
+
+def remove_database_row(
+    table: str,
+    row_key: dict,
+    *,
+    scope: str = 'public',
+    expected_mtime: str | None = None,
+    force: bool = False,
+    expert_unlock: bool = False,
+) -> dict:
+    """Validate protection/integrity, backup, and delete one database row."""
+    if scope == 'local' and is_public_only():
+        raise PermissionError('Local overlay is hidden in public-only mode.')
+    if scope not in ('public', 'local'):
+        raise ValueError(f'Unknown database scope: {scope!r}')
+    db_dir = LOCAL_DB_DIR if scope == 'local' else DEFAULT_DB_DIR
+    return db_editor.delete_database_row(
+        db_dir,
+        table,
+        row_key,
+        scope=scope,
+        expected_mtime=expected_mtime,
+        force=force,
+        expert_unlock=expert_unlock,
+    )
+
+
+def save_translation(
+    scope_db: str,
+    trans_scope: str,
+    raw_name: str,
+    display_name: str,
+    notes: str = '',
+    *,
+    expected_mtime: str | None = None,
+    force: bool = False,
+) -> dict:
     if scope_db == 'local' and is_public_only():
         raise PermissionError('Local overlay is hidden in public-only mode.')
     db_dir = LOCAL_DB_DIR if scope_db == 'local' else DEFAULT_DB_DIR
     db_dir.mkdir(parents=True, exist_ok=True)
+    cur_mtime, cur_human = db_mtime_info(db_dir)
+    check_no_external_conflict(
+        cur_mtime,
+        cur_human,
+        expected_mtime,
+        label=f'Common Database ({scope_db})',
+        force=force,
+    )
+    snap = create_snapshot(
+        'database',
+        db_dir,
+        label=f'Before label edit ({raw_name})',
+        summary=f'{trans_scope}: {raw_name} → {display_name}',
+    )
     count = _upsert_translations(db_dir, [{
         'scope': trans_scope,
         'raw_name': raw_name,
@@ -1045,7 +1315,86 @@ def save_translation(scope_db: str, trans_scope: str, raw_name: str, display_nam
             translations=db.translations if not db.translations.empty else None,
             studies=db.studies if not db.studies.empty else None,
         )
-    return {'ok': True, 'updated': count}
+    new_mtime, new_human = db_mtime_info(db_dir)
+    return {
+        'ok': True,
+        'updated': count,
+        'file_mtime': new_mtime,
+        'file_mtime_str': new_human,
+        'history_count': len(list_snapshots('database', db_dir)),
+        'snapshot_id': snap['snapshot_id'] if snap else '',
+    }
+
+
+# ----------------------------------------------------------------------
+#  Version History & Undoable Restore Backend
+# ----------------------------------------------------------------------
+
+def _resolve_history_target(kind: str, target: str) -> tuple[Path, str]:
+    """Validate and resolve a history target strictly inside the repository."""
+    k = str(kind or '').strip().lower()
+    t = str(target or '').strip()
+    if k == 'case':
+        case_path = safe_repo_path(t)
+        if is_public_only() and _is_private_case_path(t):
+            raise PermissionError('Private studies are hidden in public-only mode.')
+        inp_dir = case_path / 'input_data'
+        fname = 'case.xlsx' if (inp_dir / 'case.xlsx').exists() else 'TCs.csv'
+        return inp_dir, f'{t}/input_data/{fname}'
+    if k == 'database':
+        scope = t.lower() or 'public'
+        if scope not in ('public', 'local'):
+            raise ValueError(f'Unknown database scope: {target!r}')
+        if scope == 'local' and is_public_only():
+            raise PermissionError('Local database overlay is hidden in public-only mode.')
+        db_dir = LOCAL_DB_DIR if scope == 'local' else DEFAULT_DB_DIR
+        label = 'Private Local Database (data/raw/database_local/)' if scope == 'local' else 'Public Common Database (data/database/)'
+        return db_dir, label
+    raise ValueError(f'Unknown history kind: {kind!r}')
+
+
+def get_history(kind: str, target: str) -> dict:
+    target_dir, label = _resolve_history_target(kind, target)
+    snaps = list_snapshots(kind, target_dir)
+    return {
+        'kind': kind,
+        'target': target,
+        'target_label': label,
+        'snapshots': snaps,
+        'count': len(snaps),
+    }
+
+
+def preview_history(kind: str, target: str, snapshot_id: str) -> dict:
+    target_dir, label = _resolve_history_target(kind, target)
+    diff = preview_restore_diff(kind, target_dir, snapshot_id)
+    diff['target_label'] = label
+    return diff
+
+
+def restore_history(kind: str, target: str, snapshot_id: str) -> dict:
+    target_dir, label = _resolve_history_target(kind, target)
+    res = restore_snapshot(kind, target_dir, snapshot_id)
+    res['target_label'] = label
+    return res
+
+
+def create_manual_checkpoint(kind: str, target: str, label: str = '') -> dict:
+    target_dir, target_label = _resolve_history_target(kind, target)
+    clean_label = str(label or '').strip() or 'Manual checkpoint'
+    snap = create_snapshot(
+        kind,
+        target_dir,
+        label=clean_label,
+        summary='Saved manually by user',
+    )
+    if snap is None:
+        raise FileNotFoundError(f'No files available to snapshot for {target_label}.')
+    return {
+        'ok': True,
+        'snapshot': snap,
+        'target_label': target_label,
+    }
 
 
 # ----------------------------------------------------------------------
@@ -1080,7 +1429,8 @@ def get_results(study_id: str = '', case_folder: str = '') -> dict:
     if study_id:
         matches = [s for s in list_studies_detailed() if s['study_id'] == study_id]
         if matches:
-            case_folder = matches[0]['primary_folder']
+            if not case_folder:
+                case_folder = matches[0]['primary_folder']
             scenario = matches[0]['scenario']
     if not case_folder:
         params = current_params()

@@ -72,3 +72,8 @@ figures/
 
 # --- Profiling scratch ---
 *test_size_*
+
+# --- Web App local version history snapshots ---
+# Automatic pre-save `.zip` backups stay local / iCloud-synced and are never
+# pushed to public GitHub.
+**/.history/

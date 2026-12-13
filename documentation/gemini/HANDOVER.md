@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-13 05:14 CET  
+**Last updated:** 2026-12-13 11:05 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -98,17 +98,33 @@
   - Preserved alphanumeric grade/refrigerant codes (`R410A`, `S235JR`, `CW024A`) verbatim in `humanize_name()`; fixed multi-depth leaf accounting on `recovery_rate.png`, uncertain-flow selection on `convergence.png`, proportional offsets + `readable()` on `mode_vs_mean.png`, 2-line deduplicated labels on `sensitivity.png`, 2-column wrapped table on `structure_coefficients.png`, plain-number log ticks, and descender-aware optical centering on Sankeys.
   - **`../FigureTests` v0.11.0 full verification:** **0 faults across 103 audited figures** (`25` `template`, `27` `multiyear`, `51` local simplified heat-pump case), plus visual inspection of saved PNGs (`material_fate.png`, `total.png`, `detail/<metal>.png`, `deterministic/total.png`).
 
-- **Zero-Command-Line Local Web App & Illustrated PDF Guide (`2026-12-13`):**
-  - Built zero-extra-dependency local Web App (`app.py`, `src/webapp.py`, `src/webapp_backend.py`, `src/webapp_static/{index.html,styles.css,app.js}`, `Launch_Recovery_Model.command`, `Launch_Recovery_Model.bat`) running strictly on `127.0.0.1:8765` (loopback only, Luciole font + USWDS Grade 60 Empa styling).
-  - **5 integrated tabs:** (1) **+ New Study Wizard** (4 guided steps: Basics & Private/Public confidentiality cards, Tier-A CSV uploader/inspector + Tier-B `.npy` verifier, Process Network Builder with **zoomable, pannable, 2D-scrollable, edge-to-edge full-screen SVG Flowsheet Preview** & hover tooltips for large 20–40+ flow networks, and 1-click DB + Metal Wheel TC generation & registration), (2) **Run Pipeline (`00 → 05` + `99`)** with draw presets, zero-paging RAM budget, live log streaming, Stop button, and `Reset params.xlsx for GitHub`, (3) **Edit Transfer Coefficients** with live green/red `Sum = 1.000`, grey `auto (1 - others)` residual toggle, colour-coded provenance, and formatted Metal Wheel alerts, (4) **Common Database & Metal Wheel Explorer** across all 7 tables + inline manual translation editor, and (5) **Results & Figure Gallery** with click-to-zoom Essential / Deterministic / Detail figures and metals-first workbook tables.
-  - Added `tests/test_webapp.py` (`5/5` passed, incl. isolated wizard creation, path-traversal `403`, and live Stage `02` job polling) and verified live across all 5 tabs in browser with **0 JS console errors**.
-  - Created illustrated 8-page Luciole A4 **`documentation/WEBAPP_USER_GUIDE.pdf`** (+ `documentation/WEBAPP_USER_GUIDE.md`) embedding 7 live public screenshots (captured under `RECOVERY_PUBLIC_ONLY=1` with zero private data, 0 XeLaTeX warnings/overfull boxes).
+- **Zero-Command-Line Local Web App — Phases A, B, C, Usability Polish & 10-Page PDF Guide (`2026-12-13`):**
+  - Built zero-extra-dependency local Web App (`app.py`, `src/webapp.py`, `src/webapp_backend.py`, `src/version_history.py`, `src/db_editor.py`, `src/wizard_intelligence.py`, `src/webapp_static/{index.html,styles.css,app.js}`, `Launch_Recovery_Model.command`, `Launch_Recovery_Model.bat`) running strictly on `127.0.0.1:8765` (loopback only, Luciole font + USWDS Grade 60 Empa styling).
+  - **Phase A — Safe Sync, Conflict Guard & Version History (`src/version_history.py`, `.gitignore`):**
+    - Automatic compact `.history/*.zip` backups before every `case.xlsx`/`TCs.csv` or database save (up to `30` newest kept; iCloud-safe, never named `*.tmp`, excluded via `**/.history/` in `.gitignore`).
+    - Nanosecond external-edit detection (`HTTP 409 Conflict` + **External File Change Detected** modal: **Reload Latest from Disk** vs. **Overwrite with My Draft**, which still snapshots disk first).
+    - Tab 3 **Unsaved Draft Banner** + amber `.row-dirty` highlights + Discard Draft + unsaved-change tab/switch guard; shared slide-over **Version History & Safe Restore** drawer on Tabs 3 & 4 with named checkpoints, inline row-level **Preview Diff**, and 1-click undoable **Restore** (regenerating `recovery_database.xlsx` on DB restores).
+  - **Phase B — Validated Edit & Append Across All 7 Common Database Tables (`src/db_editor.py`):**
+    - Schema-driven slide-over Add / Edit / Delete drawer on Tab 4 (`POST /api/database/row`, `POST /api/database/row/delete`) with automatic Phase A snapshots, conflict guard, atomic CSV writes, and synchronized `recovery_database.xlsx` regeneration.
+    - Guardrails: auto `TC_XXXX`, `0 <= Min <= Mode <= Max <= 1`, required `estimation_method` for `pure_estimate`, live UNEP Metal Wheel alerts on `transfer_coefficients`; referential-integrity delete protection on `processes`; `RAWCLICMaterials` canonical-field protection (`Aliases`/notes editable only, delete blocked) on `materials`; Read-Only default + confirmation-gated **Unlock Expert Editing** on `metal_wheel`; private-path block (`data/raw/`, `data/heat_pump*`) on public `studies.csv`; regex validation on `material_rules`.
+  - **Phase C — Smart Stock-and-Flow Prefill & Interactive Node-Click Process Builder (`src/wizard_intelligence.py`):**
+    - Data-driven (zero hardcoded names) **Metals-First Material-Mix & Common DB Coverage** analyzer on Step 2 for both Tier A CSVs and Tier B `.npy` folders, surfacing competing technologies from `processes.csv` and a 1-click **`Apply Recommended Flowsheet & Go to Step 3`** prefill.
+    - Step 3 **Interactive Node Inspector** (click any SVG flow box or `Highlight flow:` pill): (1) **Attach Predefined Process** from `processes.csv` with TC counts & editable output arrows, (2) **Switch or Branch Alternative Route** (**Replace Existing Route** or **+ Add Parallel Alternative Route**), and (3) **Create New Custom Process** with optional validated save straight into `processes.csv`.
+  - **6 High-Impact Usability Improvements:**
+    1. Multi-case **`Case / Sub-stream`** selector on Tab 3 & Tab 5 (`batteries`, `electronics`, `combined`; hidden for single-case studies).
+    2. Tab 3 instant **Residual auto-balance** (`value = 1 - sum(others)` on check and live sibling re-balancing) + 1-click **`↑ DB`** promote to pre-filled Tab 4 Add TC drawer.
+    3. Tab 2 **`05 Combine`** stage card + amber **`Unsaved settings`** guard + post-run **`View Results & Figures →`** shortcut.
+    4. Step 3 **20-step `↶ Undo`** + **Live Graph Sanity Strip** (cycles, disconnected flows, Step 2 entry alignment, dead-end intermediates).
+    5. Step 2 **direct Excel tab-separated (`\t`) copy-paste**, downloadable blank CSV templates, and Step 4 **Pre-Flight Readiness Checklist** with 1-click `Fix in Step X` links.
+    6. Tab 4 expandable row limit (`Show 250 / 500 / 1,000`) + click-to-dismiss notification toasts.
+  - **Updated 10-page illustrated Luciole A4 `documentation/WEBAPP_USER_GUIDE.pdf`** (+ `documentation/WEBAPP_USER_GUIDE.md`) embedding 8 live public screenshots (`RECOVERY_PUBLIC_ONLY=1`, 0 XeLaTeX warnings/overfull boxes, every page visually inspected).
 
 ### Full Code Test Verification
-- `99_check_all.py --code`: **10 of 10 test suites passed (193/193 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (14/14), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (5/5).
+- `99_check_all.py --code`: **10 of 10 test suites passed (196/196 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (14/14), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8, including live loopback HTTP `403`/`409` checks).
+- Live browser verification (`RECOVERY_PUBLIC_ONLY=1`) confirmed **0 JS console errors** across Phases A, B, C, and all 6 usability improvements.
 
 ### Current Local State & Switching Macs Note (`2026-12-13`)
-- All public code, 8-file common database (`data/database/`), tests (`188/188`), and `USER_GUIDE.md` + `USER_GUIDE.pdf` are committed and pushed on `origin/main`.
+- All public code, 8-file common database (`data/database/`), Web App (Phases A–C + usability polish), tests (`196/196`), `USER_GUIDE.md/.pdf`, and `WEBAPP_USER_GUIDE.md/.pdf` are committed and pushed on `origin/main`.
 - On Matthias's Mac, `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` are intentionally left unstaged locally so his local Positron study selection (`data.draws = 200000`) stays active without leaking any private study name to public GitHub. (Before any future commit touching `params.xlsx`, run `RECOVERY_PUBLIC_ONLY=1 ./.venv/bin/python 00_parameters.py` or `git checkout params.xlsx documentation/PARAMETER_REFERENCE.md`.)
 
 ---
