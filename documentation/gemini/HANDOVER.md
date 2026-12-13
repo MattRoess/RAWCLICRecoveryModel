@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-13 03:48 CET  
+**Last updated:** 2026-12-13 05:14 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -98,12 +98,18 @@
   - Preserved alphanumeric grade/refrigerant codes (`R410A`, `S235JR`, `CW024A`) verbatim in `humanize_name()`; fixed multi-depth leaf accounting on `recovery_rate.png`, uncertain-flow selection on `convergence.png`, proportional offsets + `readable()` on `mode_vs_mean.png`, 2-line deduplicated labels on `sensitivity.png`, 2-column wrapped table on `structure_coefficients.png`, plain-number log ticks, and descender-aware optical centering on Sankeys.
   - **`../FigureTests` v0.11.0 full verification:** **0 faults across 103 audited figures** (`25` `template`, `27` `multiyear`, `51` local simplified heat-pump case), plus visual inspection of saved PNGs (`material_fate.png`, `total.png`, `detail/<metal>.png`, `deterministic/total.png`).
 
+- **Zero-Command-Line Local Web App & Illustrated PDF Guide (`2026-12-13`):**
+  - Built zero-extra-dependency local Web App (`app.py`, `src/webapp.py`, `src/webapp_backend.py`, `src/webapp_static/{index.html,styles.css,app.js}`, `Launch_Recovery_Model.command`, `Launch_Recovery_Model.bat`) running strictly on `127.0.0.1:8765` (loopback only, Luciole font + USWDS Grade 60 Empa styling).
+  - **5 integrated tabs:** (1) **+ New Study Wizard** (4 guided steps: Basics & Private/Public confidentiality cards, Tier-A CSV uploader/inspector + Tier-B `.npy` verifier, Process Network Builder with **zoomable, pannable, 2D-scrollable, edge-to-edge full-screen SVG Flowsheet Preview** & hover tooltips for large 20–40+ flow networks, and 1-click DB + Metal Wheel TC generation & registration), (2) **Run Pipeline (`00 → 05` + `99`)** with draw presets, zero-paging RAM budget, live log streaming, Stop button, and `Reset params.xlsx for GitHub`, (3) **Edit Transfer Coefficients** with live green/red `Sum = 1.000`, grey `auto (1 - others)` residual toggle, colour-coded provenance, and formatted Metal Wheel alerts, (4) **Common Database & Metal Wheel Explorer** across all 7 tables + inline manual translation editor, and (5) **Results & Figure Gallery** with click-to-zoom Essential / Deterministic / Detail figures and metals-first workbook tables.
+  - Added `tests/test_webapp.py` (`5/5` passed, incl. isolated wizard creation, path-traversal `403`, and live Stage `02` job polling) and verified live across all 5 tabs in browser with **0 JS console errors**.
+  - Created illustrated 8-page Luciole A4 **`documentation/WEBAPP_USER_GUIDE.pdf`** (+ `documentation/WEBAPP_USER_GUIDE.md`) embedding 7 live public screenshots (captured under `RECOVERY_PUBLIC_ONLY=1` with zero private data, 0 XeLaTeX warnings/overfull boxes).
+
 ### Full Code Test Verification
-- `99_check_all.py --code`: **9 of 9 test suites passed (188/188 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (14/14, incl. `params.xlsx` round-trip, 6-origin colour-coded provenance, EN metal rules, leaf-row recovery-rate & convergence checks, `material_fate` + uncertainty-halo MC Sankey checks, and `auto (1 - others)` residual styling + 2-way mirror-split tests), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
+- `99_check_all.py --code`: **10 of 10 test suites passed (193/193 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (14/14), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (5/5).
 
 ### Current Local State & Switching Macs Note (`2026-12-13`)
 - All public code, 8-file common database (`data/database/`), tests (`188/188`), and `USER_GUIDE.md` + `USER_GUIDE.pdf` are committed and pushed on `origin/main`.
-- On Matthias's Mac, `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` are intentionally left unstaged locally so his local Positron configuration (`run.study = heat_pump_simplified`, `data.draws = 200000`) stays active without leaking any private study name to public GitHub. (Before any future commit touching `params.xlsx`, run `RECOVERY_PUBLIC_ONLY=1 ./.venv/bin/python 00_parameters.py` or `git checkout params.xlsx documentation/PARAMETER_REFERENCE.md`.)
+- On Matthias's Mac, `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` are intentionally left unstaged locally so his local Positron study selection (`data.draws = 200000`) stays active without leaking any private study name to public GitHub. (Before any future commit touching `params.xlsx`, run `RECOVERY_PUBLIC_ONLY=1 ./.venv/bin/python 00_parameters.py` or `git checkout params.xlsx documentation/PARAMETER_REFERENCE.md`.)
 
 ---
 

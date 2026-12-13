@@ -4,8 +4,10 @@
 
 A unified, product-agnostic, time-resolved hierarchical Material Flow Analysis (MFA) recovery model with full Monte Carlo uncertainty propagation (`PCG64DXSM`, exact rejection conditioning), UNEP (2013) Metal Wheel thermodynamics validation, 6-metric Global Sensitivity Analysis (GSA), and `FigureTests v0.11.0`-compliant figures.
 
-Start here for full instructions, input requirements, and extension paths: **[documentation/USER_GUIDE.md](documentation/USER_GUIDE.md)**  
-Database & Metal Wheel architecture: **[documentation/DESIGN_recovery_database.md](documentation/DESIGN_recovery_database.md)**
+Start here (Zero Command Line — Local Web App): double-click **`Launch_Recovery_Model.command`** (macOS) or **`Launch_Recovery_Model.bat`** (Windows), or open **`app.py`** in Positron.  
+- **Illustrated Web App Guide (PDF / MD):** **[documentation/WEBAPP_USER_GUIDE.pdf](documentation/WEBAPP_USER_GUIDE.pdf)** / **[documentation/WEBAPP_USER_GUIDE.md](documentation/WEBAPP_USER_GUIDE.md)**  
+- **Full Model & Pipeline User Guide (PDF / MD):** **[documentation/USER_GUIDE.pdf](documentation/USER_GUIDE.pdf)** / **[documentation/USER_GUIDE.md](documentation/USER_GUIDE.md)**  
+- **Database & Metal Wheel Architecture:** **[documentation/DESIGN_recovery_database.md](documentation/DESIGN_recovery_database.md)**
 
 ---
 
@@ -21,10 +23,10 @@ There are **no product-specific scripts** and **no Python edits needed to run a 
 | **03** | `03_run_model.py` | Run deterministic solve and generate flowsheet schema (`structure.png`, `structure_coefficients.png`) and Sankey diagrams. |
 | **04** | `04_run_monte_carlo.py` | Run Monte Carlo (`200,000` draws by default; pass `--draws=10000` for fast checks), compute MCSE, split-half `W1 / IQR`, and 6-metric GSA; write 10-sheet `recovery_results.xlsx` (including `Material fate` and `Sensitivity (GSA)`) and all publication figures. |
 | **05** | `05_combine_cases.py` | *(Optional)* Combine multi-stream studies per draw across canonical metal groups defined in `materials.csv` and `studies.csv`. |
-| **99** | `99_check_all.py` | Run the full verification suite (`--code`: 9 suites; or omit `--code` to also verify the active case end-to-end). |
+| **99** | `99_check_all.py` | Run the full verification suite (`--code`: 10 suites, 193 checks; or omit `--code` to also verify the active case end-to-end). |
 
 ```bash
-./.venv/bin/python 99_check_all.py --code   # verify code & statistical V&V suites (9/9)
+./.venv/bin/python 99_check_all.py --code   # verify code, Web App & statistical V&V suites (10/10)
 ./.venv/bin/python 99_check_all.py          # verify code AND run active case pipeline
 ```
 
@@ -54,14 +56,16 @@ Any interpreter works — each numbered script automatically re-executes inside 
 ## Layout
 
 ```text
+app.py          One-click Local Web App (New Study Wizard, TC Editor, DB, Run Pipeline, Gallery)
+Launch_Recovery_Model.{command,bat}  Double-click macOS / Windows launchers (zero command line)
 00..05, 99      Sequential generic pipeline stages (press Run in order)
 data/database/  7-table common database + Metal Wheel + translations + studies (CSV + Excel)
 data/           Public case folders & reference fixtures (data/raw/ is gitignored)
-src/            Core engines, Monte Carlo, sensitivity (GSA), Metal Wheel DB, reporting & plotting
+src/            Core engines, Monte Carlo, sensitivity (GSA), Metal Wheel DB, Web App & plotting
 tools/          Case skeleton generator, DB builder/filler, and diagnostic utilities
-tests/          9 automated test suites (183 checks, incl. full-distribution statistical V&V)
+tests/          10 automated test suites (193 checks, incl. statistical V&V & Web App tests)
 fonts/Luciole/  Bundled CC BY 4.0 Luciole fonts for FigureTests v0.11.0 compliance
-documentation/  Start at documentation/USER_GUIDE.md and documentation/DESIGN_recovery_database.md
+documentation/  WEBAPP_USER_GUIDE.pdf, USER_GUIDE.pdf, and DESIGN_recovery_database.md
 ```
 
 ---

@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAWCLIC Recovery Model — Study Builder &amp; Workbench</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">R</div>
+        <div>
+          <h1>RAWCLIC Recovery Model</h1>
+          <p class="brand-sub">Zero-Command-Line Study Builder, Database &amp; Monte Carlo Workbench · Empa</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span class="pill pill-privacy" id="privacy-pill">100% Local · 127.0.0.1</span>
+        <span class="pill pill-ram" id="ram-pill">RAM: checking…</span>
+        <button class="btn btn-ghost-light btn-sm" id="btn-open-guide" title="Open comprehensive PDF guide">PDF Guide</button>
+        <button class="btn btn-ghost-light btn-sm" id="btn-shutdown" title="Stop the local web server">Stop App</button>
+      </div>
+    </div>
+    <nav class="navtabs" role="tablist">
+      <button class="tab-btn active" data-tab="wizard" role="tab">+ New Study Wizard</button>
+      <button class="tab-btn" data-tab="run" role="tab">Run Pipeline (00 → 05)</button>
+      <button class="tab-btn" data-tab="tcs" role="tab">Edit Transfer Coefficients</button>
+      <button class="tab-btn" data-tab="database" role="tab">Common Database &amp; Metal Wheel</button>
+      <button class="tab-btn" data-tab="results" role="tab">Results &amp; Figure Gallery</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- ================================================================ -->
+    <!-- TAB 1: NEW STUDY WIZARD (Front-and-Center!)                      -->
+    <!-- ================================================================ -->
+    <section id="tab-wizard" class="tab-panel active">
+      <div class="page-head">
+        <div>
+          <h2>Add a New Recovery Study (4 Guided Steps)</h2>
+          <p class="muted">Create a standardized study folder, link your Stock-and-Flow inputs, build the process network, auto-fill transfer coefficients from the common database &amp; UNEP Metal Wheel, and register it — with zero command line.</p>
+        </div>
+      </div>
+
+      <div class="stepper" id="wizard-stepper">
+        <button class="step-pill active" data-step="1"><span class="step-num">1</span> Basics &amp; Privacy</button>
+        <button class="step-pill" data-step="2"><span class="step-num">2</span> Inflows &amp; Composition</button>
+        <button class="step-pill" data-step="3"><span class="step-num">3</span> Process Network</button>
+        <button class="step-pill" data-step="4"><span class="step-num">4</span> Generate TCs &amp; Register</button>
+      </div>
+
+      <!-- Wizard Step 1 -->
+      <div class="card wizard-pane active" data-step-pane="1">
+        <h3>Step 1 — Name Your Study &amp; Choose Privacy Scope</h3>
+        <div class="grid-2">
+          <div class="field">
+            <label for="wiz-study-id">Study ID (short identifier, no spaces) *</label>
+            <input type="text" id="wiz-study-id" placeholder="e.g. solar_pv_modules or data_centers" />
+            <small class="hint">Used for the folder name and dropdown entry in <code>params.xlsx</code>.</small>
+          </div>
+          <div class="field">
+            <label for="wiz-title">Plain-English Study Title</label>
+            <input type="text" id="wiz-title" placeholder="e.g. Swiss Solar PV Modules (2025–2070)" />
+            <small class="hint">Shown in figure titles, workbook headers, and combined summaries.</small>
+          </div>
+        </div>
+        <div class="field">
+          <label for="wiz-desc">Short Description</label>
+          <input type="text" id="wiz-desc" placeholder="e.g. End-of-life inflows from national Stock-and-Flow model" />
+        </div>
+
+        <div class="field">
+          <label>Data Confidentiality Scope *</label>
+          <div class="scope-cards">
+            <label class="scope-card selected" id="scope-card-private">
+              <input type="radio" name="wiz-scope" value="private" checked />
+              <div>
+                <strong>Private / Unpublished (Recommended for ongoing research)</strong>
+                <p>Saves into <code>data/raw/&lt;study_id&gt;/</code> and registers in <code>data/raw/database_local/</code>. Permanently excluded by <code>.gitignore</code> — never pushed to public GitHub.</p>
+              </div>
+            </label>
+            <label class="scope-card" id="scope-card-public">
+              <input type="radio" name="wiz-scope" value="public" />
+              <div>
+                <strong>Public / Shareable Study</strong>
+                <p>Saves into <code>data/&lt;study_id&gt;/</code> and registers in <code>data/database/studies.csv</code> for public repository sharing.</p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+        <div class="grid-3">
+          <div class="field">
+            <label class="check-row"><input type="checkbox" id="wiz-improved" /> Include future improving TCs (<code>TCs_improved</code>)</label>
+            <small class="hint">Linearly ramps transfer coefficients between start and end years.</small>
+          </div>
+          <div class="field wiz-ramp-field hidden">
+            <label for="wiz-imp-start">Improvement start year</label>
+            <input type="number" id="wiz-imp-start" value="2025" min="1990" max="2150" />
+          </div>
+          <div class="field wiz-ramp-field hidden">
+            <label for="wiz-imp-end">Improvement end year</label>
+            <input type="number" id="wiz-imp-end" value="2050" min="1990" max="2150" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="check-row"><input type="checkbox" id="wiz-overwrite" /> Allow overwriting if this study folder already exists</label>
+        </div>
+
+        <div class="card-footer">
+          <span></span>
+          <button class="btn btn-primary" id="wiz-next-1">Next: Inflows &amp; Composition →</button>
+        </div>
+      </div>
+
+      <!-- Wizard Step 2 -->
+      <div class="card wizard-pane" data-step-pane="2">
+        <h3>Step 2 — Connect Your Stock-and-Flow Inflows &amp; Composition</h3>
+        <div class="seg-control">
+          <button class="seg-btn active" data-tier="local">Tier A · Upload Local CSV Tables (inputs.csv + composition.csv)</button>
+          <button class="seg-btn" data-tier="upstream">Tier B · Connect Upstream Monte Carlo .npy Folder</button>
+        </div>
+
+        <!-- Tier A -->
+        <div id="wiz-tier-local">
+          <div class="info-bar">
+            <span>Upload exported CSVs from Excel or your Stock-and-Flow model (comma or semicolon separated). Want to test the wizard first?</span>
+            <button class="btn btn-secondary btn-sm" id="btn-load-demo-csv">Load Sample Demo Dataset</button>
+          </div>
+          <div class="grid-2">
+            <div class="upload-box">
+              <div class="upload-head">
+                <strong>1. End-of-Life Inflows (<code>inputs.csv</code>)</strong>
+                <label class="btn btn-outline btn-sm file-label">Choose CSV File<input type="file" id="file-inputs-csv" accept=".csv,.txt" hidden /></label>
+              </div>
+              <small class="hint">Required columns: <code>Year, Stock/Flow ID, Substance_main_parent, Value, Unit</code></small>
+              <textarea id="txt-inputs-csv" rows="6" placeholder="Drop or paste inputs.csv here, or click Choose CSV File above…"></textarea>
+            </div>
+            <div class="upload-box">
+              <div class="upload-head">
+                <strong>2. Product Composition (<code>composition.csv</code>)</strong>
+                <label class="btn btn-outline btn-sm file-label">Choose CSV File<input type="file" id="file-comp-csv" accept=".csv,.txt" hidden /></label>
+              </div>
+              <small class="hint">Required columns: <code>Stock/ID, Layer 1, Layer 2, Layer 3, Layer 4, Value</code> (optional <code>Year</code>)</small>
+              <textarea id="txt-comp-csv" rows="6" placeholder="Drop or paste composition.csv here, or click Choose CSV File above…"></textarea>
+            </div>
+          </div>
+          <div class="action-row">
+            <button class="btn btn-secondary" id="btn-inspect-csv">Check CSV Format &amp; Closure</button>
+          </div>
+          <div id="csv-inspect-result" class="inspect-box hidden"></div>
+        </div>
+
+        <!-- Tier B -->
+        <div id="wiz-tier-upstream" class="hidden">
+          <div class="grid-3">
+            <div class="field">
+              <label for="wiz-up-root">Upstream repository root</label>
+              <input type="text" id="wiz-up-root" value="../RAWCLICStockAndFlow" />
+            </div>
+            <div class="field">
+              <label for="wiz-up-dir">Draws sub-folder (<code>upstream_dir</code>)</label>
+              <input type="text" id="wiz-up-dir" placeholder="e.g. data/processed/element_draws" />
+            </div>
+            <div class="field">
+              <label for="wiz-up-scenario">Scenario (optional)</label>
+              <input type="text" id="wiz-up-scenario" placeholder="e.g. BAU" />
+            </div>
+          </div>
+          <div class="grid-4">
+            <div class="field">
+              <label for="wiz-up-product">Product (<code>Layer 1</code>)</label>
+              <input type="text" id="wiz-up-product" placeholder="e.g. BEV or HeatPump" />
+            </div>
+            <div class="field">
+              <label for="wiz-up-flow">Upstream flow folder</label>
+              <input type="text" id="wiz-up-flow" value="collected" />
+            </div>
+            <div class="field">
+              <label for="wiz-up-inflow">Entry flow ID (<code>inflow_flow_id</code>)</label>
+              <input type="text" id="wiz-up-inflow" value="F_collected" />
+            </div>
+            <div class="field">
+              <label for="wiz-up-child">Deepest child layer</label>
+              <select id="wiz-up-child">
+                <option value="material">material (Layer 3)</option>
+                <option value="element">element (Layer 4)</option>
+              </select>
+            </div>
+          </div>
+          <div class="action-row">
+            <button class="btn btn-secondary" id="btn-inspect-upstream">Verify Upstream .npy Folder</button>
+          </div>
+          <div id="upstream-inspect-result" class="inspect-box hidden"></div>
+        </div>
+
+        <div class="card-footer">
+          <button class="btn btn-outline" id="wiz-back-2">← Back</button>
+          <button class="btn btn-primary" id="wiz-next-2">Next: Process Network →</button>
+        </div>
+      </div>
+
+      <!-- Wizard Step 3 -->
+      <div class="card wizard-pane" data-step-pane="3">
+        <h3>Step 3 — Define the Recycling Process Network</h3>
+        <div class="template-bar">
+          <div class="field grow">
+            <label for="wiz-template-select">Start from a Flowsheet Template (or copy an existing study)</label>
+            <select id="wiz-template-select"></select>
+          </div>
+          <button class="btn btn-secondary" id="btn-apply-template">Load Template</button>
+          <button class="btn btn-outline" id="btn-add-proc-row">+ Add Process Arrow</button>
+        </div>
+        <p class="muted small" id="wiz-template-desc"></p>
+
+        <!-- Live visual SVG flowsheet preview (zoomable, pannable, scrollable, full-screen) -->
+        <div class="flow-preview-wrap" id="flow-preview-wrap">
+          <div class="flow-preview-head">
+            <div class="flow-title-group">
+              <span>Live Flowsheet Preview</span>
+              <span class="muted small" id="wiz-flow-stats"></span>
+            </div>
+            <div class="flow-controls">
+              <span class="legend-inline">
+                <i class="dot dot-blue"></i> Inflow / Intermediate
+                <i class="dot dot-green"></i> Recovered
+                <i class="dot dot-grey"></i> Handed off
+                <i class="dot dot-red"></i> Loss
+              </span>
+              <div class="zoom-group" role="group" aria-label="Flowsheet zoom controls">
+                <button type="button" class="btn btn-outline btn-xs" id="btn-flow-zoom-out" title="Zoom out">−</button>
+                <span class="zoom-readout" id="flow-zoom-readout">100%</span>
+                <button type="button" class="btn btn-outline btn-xs" id="btn-flow-zoom-in" title="Zoom in">+</button>
+                <button type="button" class="btn btn-outline btn-xs" id="btn-flow-fit" title="Fit entire flowsheet in view">Fit</button>
+                <button type="button" class="btn btn-outline btn-xs" id="btn-flow-reset" title="Reset to 100% readable size">1:1</button>
+                <button type="button" class="btn btn-secondary btn-xs" id="btn-flow-fullscreen" title="Expand full screen">⛶ Full Screen</button>
+              </div>
+            </div>
+          </div>
+          <div class="flow-viewport" id="wiz-flow-viewport" title="Drag to pan · Scroll to move · Ctrl/Cmd + Scroll to zoom">
+            <div class="flow-canvas" id="wiz-flow-canvas">
+              <svg id="wiz-flow-svg" class="flow-svg"></svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap flow-table-wrap">
+          <table class="data-table compact" id="wiz-proc-table">
+            <thead>
+              <tr>
+                <th>Input Flow</th>
+                <th>Output Flow</th>
+                <th>Process</th>
+                <th>Technology</th>
+                <th>Keyed At</th>
+                <th>Output Role</th>
+                <th>Metal Wheel Carrier</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="card-footer">
+          <button class="btn btn-outline" id="wiz-back-3">← Back</button>
+          <button class="btn btn-primary" id="wiz-next-3">Next: Generate TCs &amp; Register →</button>
+        </div>
+      </div>
+
+      <!-- Wizard Step 4 -->
+      <div class="card wizard-pane" data-step-pane="4">
+        <h3>Step 4 — Auto-Fill Transfer Coefficients &amp; Create Study</h3>
+        <div id="wiz-review-summary" class="summary-grid"></div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="check-row"><input type="checkbox" id="wiz-autofill" checked /> Automatically pre-fill matching TCs from the Common Database</label>
+            <small class="hint">Matches process, material, and output stream; placeholders are never auto-filled.</small>
+          </div>
+          <div class="field">
+            <label class="check-row"><input type="checkbox" id="wiz-metalwheel" checked /> Apply UNEP Metal Wheel rules &amp; Ring-4 thermodynamic zeros</label>
+            <small class="hint">Tags <code>tc_type</code> (recovery vs. alloy retention vs. loss) automatically.</small>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="wiz-years">Default years filter (optional)</label>
+            <input type="text" id="wiz-years" placeholder="Blank = all years, or e.g. 2025-2070, 5" />
+          </div>
+          <div class="field">
+            <label for="wiz-resources">Focus metals/materials for per-resource charts (semicolon-separated, optional)</label>
+            <input type="text" id="wiz-resources" placeholder="Leave blank to auto-detect from composition" />
+          </div>
+        </div>
+
+        <div class="action-row">
+          <button class="btn btn-success btn-lg" id="btn-create-study">Create Study, Generate case.xlsx &amp; Register</button>
+        </div>
+
+        <div id="wiz-create-result" class="result-banner hidden"></div>
+
+        <div class="card-footer">
+          <button class="btn btn-outline" id="wiz-back-4">← Back</button>
+          <span></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 2: RUN PIPELINE (00 -> 05)                                   -->
+    <!-- ================================================================ -->
+    <section id="tab-run" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>Run Recovery Pipeline (Stages 00 → 05)</h2>
+          <p class="muted">Select any study, adjust years or draw count, and run individual stages or the full sequence with live logs — zero terminal commands.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn btn-outline btn-sm" id="btn-open-params">Open params.xlsx in Excel</button>
+          <button class="btn btn-outline btn-sm" id="btn-reset-public" title="Clear private study names from params.xlsx before pushing to GitHub">Reset params.xlsx for GitHub</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Active Study &amp; Run Settings</h3>
+        <div class="grid-4">
+          <div class="field span-2">
+            <label for="run-study">Active Study</label>
+            <select id="run-study"></select>
+            <small class="hint" id="run-study-desc"></small>
+          </div>
+          <div class="field">
+            <label for="run-years">Years (blank = all)</label>
+            <input type="text" id="run-years" placeholder="e.g. 2020-2070, 5" />
+          </div>
+          <div class="field">
+            <label for="run-unit">Working Unit</label>
+            <select id="run-unit"></select>
+          </div>
+        </div>
+        <div class="grid-4">
+          <div class="field">
+            <label for="run-draws">Monte Carlo Draws</label>
+            <input type="number" id="run-draws" min="100" step="1000" value="10000" />
+            <div class="chip-row">
+              <button type="button" class="chip" data-draws="2000">2,000 Fast</button>
+              <button type="button" class="chip" data-draws="10000">10,000 Check</button>
+              <button type="button" class="chip" data-draws="200000">200,000 Production</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="run-ram">Max RAM Budget (GB, 0 paging)</label>
+            <input type="number" id="run-ram" min="1" max="128" step="0.5" value="8" />
+            <small class="hint" id="run-ram-hint">Zero disk paging enforced automatically.</small>
+          </div>
+          <div class="field">
+            <label for="run-sumrule">Sum-to-1 Rule</label>
+            <select id="run-sumrule">
+              <option value="condition">condition (exact rejection, recommended)</option>
+              <option value="normalise">normalise (legacy rescaling)</option>
+            </select>
+          </div>
+          <div class="field align-end">
+            <button class="btn btn-primary" id="btn-save-settings">Save Settings to params.xlsx</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h3>Pipeline Stages</h3>
+          <div class="head-actions">
+            <button class="btn btn-success" id="btn-run-all">▶ Run Full Pipeline (00 → 04)</button>
+            <button class="btn btn-danger hidden" id="btn-cancel-job">■ Stop Running Stage</button>
+          </div>
+        </div>
+
+        <div class="stage-grid">
+          <div class="stage-card">
+            <div class="stage-num">00</div>
+            <strong>Parameters</strong>
+            <p>Validate <code>params.xlsx</code> &amp; refresh dropdowns.</p>
+            <button class="btn btn-outline btn-sm btn-stage" data-stage="00">Run 00</button>
+          </div>
+          <div class="stage-card">
+            <div class="stage-num">01</div>
+            <strong>Database Sync</strong>
+            <p>Sync 7-table DB &amp; colour-coded workbook.</p>
+            <button class="btn btn-outline btn-sm btn-stage" data-stage="01">Run 01</button>
+          </div>
+          <div class="stage-card">
+            <div class="stage-num">02</div>
+            <strong>Check Inputs</strong>
+            <p>Audit mass closure, TCs &amp; Metal Wheel.</p>
+            <button class="btn btn-outline btn-sm btn-stage" data-stage="02">Run 02</button>
+          </div>
+          <div class="stage-card">
+            <div class="stage-num">03</div>
+            <strong>Deterministic</strong>
+            <p>Solve mode model, flowsheet &amp; Sankeys.</p>
+            <button class="btn btn-outline btn-sm btn-stage" data-stage="03">Run 03</button>
+          </div>
+          <div class="stage-card">
+            <div class="stage-num">04</div>
+            <strong>Monte Carlo</strong>
+            <p>Uncertainty, 6-GSA, workbook &amp; figures.</p>
+            <button class="btn btn-primary btn-sm btn-stage" data-stage="04">Run 04</button>
+          </div>
+          <div class="stage-card">
+            <div class="stage-num">99</div>
+            <strong>Verify Code</strong>
+            <p>Run all automated V&amp;V code test suites.</p>
+            <button class="btn btn-outline btn-sm btn-stage" data-stage="99">Run 99 (--code)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <h3>Live Output &amp; Diagnostics <span id="job-status-badge" class="badge badge-idle">Idle</span></h3>
+          <span class="muted small" id="job-elapsed"></span>
+        </div>
+        <div id="job-highlights" class="highlights-row hidden"></div>
+        <pre id="job-log" class="log-box">Ready. Choose a study above and click any stage button.</pre>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 3: EDIT TRANSFER COEFFICIENTS                                -->
+    <!-- ================================================================ -->
+    <section id="tab-tcs" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>Transfer Coefficient Editor (Synced with case.xlsx)</h2>
+          <p class="muted">Review or edit TCs with live group sum-to-1 checks, soft-grey <code>auto (1 - others)</code> residual rows, colour-coded provenance, and live UNEP Metal Wheel checks.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn btn-outline btn-sm" id="btn-tc-open-excel">Open case.xlsx in Excel</button>
+          <button class="btn btn-secondary btn-sm" id="btn-tc-autofill">Auto-Fill Blanks from DB + Metal Wheel</button>
+          <button class="btn btn-primary btn-sm" id="btn-tc-save">Save Changes to case.xlsx</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div class="field">
+            <label for="tc-study">Study</label>
+            <select id="tc-study"></select>
+          </div>
+          <div class="field">
+            <label for="tc-sheet">Sheet</label>
+            <select id="tc-sheet">
+              <option value="TCs">TCs (current technology)</option>
+              <option value="TCs_improved">TCs_improved (future)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="tc-filter">Filter</label>
+            <select id="tc-filter">
+              <option value="all">All rows</option>
+              <option value="blank">Blank rows only</option>
+              <option value="unbalanced">Unbalanced groups (sum ≠ 1)</option>
+              <option value="residual">Residual / auto rows</option>
+            </select>
+          </div>
+          <div class="field grow">
+            <label for="tc-search">Search material, flow, or source</label>
+            <input type="text" id="tc-search" placeholder="e.g. Copper, P235GH, slag…" />
+          </div>
+          <div class="field align-end">
+            <button class="btn btn-outline btn-sm" id="btn-tc-reload">Reload</button>
+          </div>
+        </div>
+
+        <div id="tc-stats" class="kpi-strip"></div>
+        <div id="tc-mw-banner" class="alert alert-warn hidden"></div>
+
+        <div class="table-wrap tall">
+          <table class="data-table compact" id="tc-table">
+            <thead>
+              <tr>
+                <th>Row</th>
+                <th>Flow (In → Out)</th>
+                <th>Target Material</th>
+                <th>Mode (value)</th>
+                <th>Min</th>
+                <th>Max</th>
+                <th>Residual</th>
+                <th>Group Sum</th>
+                <th>tc_type</th>
+                <th>Provenance</th>
+                <th>Source / Estimation</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 4: COMMON DATABASE & METAL WHEEL                             -->
+    <!-- ================================================================ -->
+    <section id="tab-database" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>Common Database, Translations &amp; UNEP Metal Wheel</h2>
+          <p class="muted">Explore all 7 canonical tables (metals strictly first), inspect colour-coded TC provenance, or customize plain-English display names.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn btn-outline btn-sm" id="btn-db-open-excel">Open recovery_database.xlsx</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div class="field">
+            <label for="db-table">Table</label>
+            <select id="db-table">
+              <option value="transfer_coefficients">transfer_coefficients (Common TC Library)</option>
+              <option value="metal_wheel">metal_wheel (UNEP Metal Wheel · 10 Systems)</option>
+              <option value="materials">materials (Canonical Metals-First Registry)</option>
+              <option value="processes">processes (Recovery Processes &amp; Carrier Systems)</option>
+              <option value="translations">translations (Plain-English Display Labels)</option>
+              <option value="studies">studies (Registered Studies)</option>
+              <option value="material_rules">material_rules (Classification Priority Rules)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="db-scope">Database Scope</label>
+            <select id="db-scope">
+              <option value="public">Public (data/database/)</option>
+              <option value="local">Private Local Overlay (data/raw/database_local/)</option>
+            </select>
+          </div>
+          <div class="field grow">
+            <label for="db-search">Search</label>
+            <input type="text" id="db-search" placeholder="Search metal, alloy, carrier system, source…" />
+          </div>
+        </div>
+
+        <div id="db-origin-pills" class="chip-row hidden"></div>
+        <p class="muted small" id="db-count-label"></p>
+
+        <!-- Quick translation editor (shown when translations table is selected) -->
+        <div id="trans-add-bar" class="info-bar hidden">
+          <select id="trans-scope-in">
+            <option value="material">material</option>
+            <option value="component">component</option>
+            <option value="flow">flow</option>
+            <option value="process">process</option>
+            <option value="product">product</option>
+          </select>
+          <input type="text" id="trans-raw-in" placeholder="Code name (e.g. CW024A)" />
+          <input type="text" id="trans-disp-in" placeholder="Plain-English label (e.g. Copper (CW024A))" />
+          <button class="btn btn-primary btn-sm" id="btn-save-trans">Save Label (manual)</button>
+        </div>
+
+        <div class="table-wrap tall">
+          <table class="data-table compact" id="db-viewer-table">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- TAB 5: RESULTS & FIGURE GALLERY                                  -->
+    <!-- ================================================================ -->
+    <section id="tab-results" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h2>Results &amp; Publication Figure Gallery</h2>
+          <p class="muted">Inspect metals-first recovery &amp; material fate tables, 6-metric Global Sensitivity Analysis, Uncertainty-Halo MC Sankeys, and preserved deterministic Sankeys.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn btn-outline btn-sm" id="btn-res-open-xlsx">Open recovery_results.xlsx</button>
+          <button class="btn btn-outline btn-sm" id="btn-res-open-figs">Open Figures Folder</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div class="field grow">
+            <label for="res-study">Study</label>
+            <select id="res-study"></select>
+          </div>
+          <div class="field align-end">
+            <button class="btn btn-outline btn-sm" id="btn-res-refresh">Refresh Results</button>
+          </div>
+        </div>
+        <div id="res-kpis" class="kpi-strip"></div>
+      </div>
+
+      <div class="card">
+        <h3>Figures <span class="muted small">(click any image to zoom full screen)</span></h3>
+        <div class="subtabs" id="fig-group-tabs">
+          <button class="subtab active" data-fgroup="essential">Essential Figures</button>
+          <button class="subtab" data-fgroup="deterministic">Deterministic Sankeys (Stage 03)</button>
+          <button class="subtab" data-fgroup="detail">Per-Metal MC Sankeys &amp; Diagnostics</button>
+        </div>
+        <div id="fig-gallery" class="fig-grid"></div>
+      </div>
+
+      <div class="card">
+        <h3>Workbook Tables (Metals First)</h3>
+        <div class="subtabs" id="res-sheet-tabs">
+          <button class="subtab active" data-rsheet="Material fate">Material fate</button>
+          <button class="subtab" data-rsheet="Recovered">Recovered</button>
+          <button class="subtab" data-rsheet="Sensitivity (GSA)">Sensitivity (GSA)</button>
+          <button class="subtab" data-rsheet="Mass balance">Mass balance</button>
+          <button class="subtab" data-rsheet="Overview">Overview</button>
+        </div>
+        <div class="table-wrap tall">
+          <table class="data-table compact" id="res-data-table">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Full-screen Figure Lightbox -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <strong id="lightbox-title"></strong>
+        <button class="btn btn-ghost-light btn-sm" id="lightbox-close">Close (Esc)</button>
+      </div>
+      <img id="lightbox-img" src="" alt="Full resolution figure" />
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
