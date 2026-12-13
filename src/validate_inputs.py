@@ -487,6 +487,34 @@ def _check_keyed_layers(processes: pd.DataFrame,
     return problems
 
 
+def _check_auto_bounds_on_non_residual(tcs: pd.DataFrame) -> list[Problem]:
+    """
+    Accept plain-English `'auto (1 - others)'` markers in `value_min`/`value_max`
+    on `is_residual = 1` rows, and flag any non-residual row that accidentally
+    contains an `'auto...'` string so it is never silently treated as fixed.
+    """
+    from src.sampling import AUTO_BOUND_LABEL
+    if not {'value_min', 'value_max'}.issubset(tcs.columns):
+        return []
+    residual = _is_residual(tcs)
+    problems: list[Problem] = []
+    for idx, row in tcs.iterrows():
+        if bool(residual.loc[idx]):
+            continue
+        for col in ('value_min', 'value_max'):
+            text = str(row.get(col, '')).strip().lower()
+            if text.startswith('auto'):
+                problems.append(Problem(
+                    'ERROR', '-',
+                    f"TCs row {int(idx) + 2}: {col} is '{row.get(col)}' on "
+                    f"{row.get('Input_FlowID')} -> {row.get('Output_FlowID')} "
+                    f"({row.get('TC_target_key')}), but is_residual is not set to 1.\n"
+                    f"          Either set is_residual = 1 (so it is derived as "
+                    f"1 - sum(other outputs)) or enter numeric bounds instead of "
+                    f"'{AUTO_BOUND_LABEL}'."))
+    return problems
+
+
 def _check_residual_headroom(tcs: pd.DataFrame) -> list[Problem]:
     """
     A residual row must not be able to go negative.
@@ -635,6 +663,7 @@ def check(folder: str, tables: dict | None = None,
                  if case_tables.exists(folder, 'processes') else None)
     problems += _check_keyed_layers(processes, composition_with_rest)
     problems += _check_nothing_strands(processes, composition_with_rest, tcs)
+    problems += _check_auto_bounds_on_non_residual(tcs)
     problems += _check_residual_headroom(tcs)
 
     # ---- 2.7  every key in inputs.csv has to name something -----------------

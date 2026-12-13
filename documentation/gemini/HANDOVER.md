@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-12 16:55 CET  
+**Last updated:** 2026-12-13 03:48 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -75,6 +75,9 @@
 - **Non-coder `params.xlsx` control panel (`src/params_io.py`, `src/params_schema.py`, `00_parameters.py`):**
   - `params.xlsx` now has 3 sheets: `Quick_Start` (3-step plain-English guide + colour legend + live study table), `parameters` (light-blue `#E8F2FA` editable `value` cells + format hints + Excel DataValidation dropdowns for `run.study`, `run.working_unit`, `figures.theme`, `monte_carlo.sum_to_one`, etc.), and hidden `_lists`.
   - `current()` automatically reads user edits saved in `params.xlsx` via `load_overrides()` (coercing `bool`, `int`, `float`, `tuple`, `dict` with plain-English `ParameterError` messages); `RECOVERY_PUBLIC_ONLY=1` ensures public commits never leak local overlay study names into tracked `params.xlsx`.
+  - **Non-coder residual UX (`src/case_tables.py`, `src/sampling.py`, `src/mass_balance.py`, `src/validate_inputs.py`, `src/recovery_db.py`, `src/plot_structure.py`):**
+    - `is_residual = 1` rows in `case.xlsx` and `recovery_database.xlsx` are shaded soft grey (`#ECEFF1`) and display **`auto (1 - others)`** in `value_min` / `value_max` (with genuine floats on numeric cells and an Excel header tooltip on `is_residual`), eliminating confusing empty gaps; `structure_coefficients.png` displays `[auto (1 − others)]`.
+    - Added `detect_mirror_residuals()` in `src/sampling.py`: if a user leaves `is_residual` blank on a 2-output split and types exact mirror bounds (e.g., `[0.85, 0.90, 0.95]` + `[0.05, 0.10, 0.15]`), the model automatically derives the complement row as `1 - recovery` (preserving exact un-squared triangular uncertainty), while explicit `is_residual = 0 / FALSE` continues to invoke exact rejection conditioning (`f(x)^2`).
   - Collapsed wildcard rule spam in `src/tc_precedence.py` into 8 sample lines + summary count; `src/figure_style.py` auto-discovers `data/raw/database_local/` translations for private cases.
 - **Colour-coded TC provenance & estimation basis (`src/recovery_db.py`, `data/database/`):**
   - Added `source_origin` (6 categories: `measured` `#D9F2E6`, `peer_reviewed_literature` `#DCEBF7`, `internet_source` `#D6F0F2`, `pure_estimate` `#FFE8CC`, `physical_rule` `#ECEFF1`, `placeholder` `#FADBD8`) and `estimation_method` (explaining how estimates were derived), rendered with colourblind-safe pastel fills + AutoFilter + Visual Colour Legend on `read_me` in `recovery_database.xlsx`.
@@ -96,7 +99,11 @@
   - **`../FigureTests` v0.11.0 full verification:** **0 faults across 103 audited figures** (`25` `template`, `27` `multiyear`, `51` local simplified heat-pump case), plus visual inspection of saved PNGs (`material_fate.png`, `total.png`, `detail/<metal>.png`, `deterministic/total.png`).
 
 ### Full Code Test Verification
-- `99_check_all.py --code`: **9 of 9 test suites passed (187/187 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (13/13, incl. `params.xlsx` round-trip, 6-origin colour-coded provenance, EN metal rules, leaf-row recovery-rate & convergence checks, and `material_fate` + uncertainty-halo MC Sankey checks), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
+- `99_check_all.py --code`: **9 of 9 test suites passed (188/188 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (14/14, incl. `params.xlsx` round-trip, 6-origin colour-coded provenance, EN metal rules, leaf-row recovery-rate & convergence checks, `material_fate` + uncertainty-halo MC Sankey checks, and `auto (1 - others)` residual styling + 2-way mirror-split tests), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12).
+
+### Current Local State & Switching Macs Note (`2026-12-13`)
+- All public code, 8-file common database (`data/database/`), tests (`188/188`), and `USER_GUIDE.md` + `USER_GUIDE.pdf` are committed and pushed on `origin/main`.
+- On Matthias's Mac, `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` are intentionally left unstaged locally so his local Positron configuration (`run.study = heat_pump_simplified`, `data.draws = 200000`) stays active without leaking any private study name to public GitHub. (Before any future commit touching `params.xlsx`, run `RECOVERY_PUBLIC_ONLY=1 ./.venv/bin/python 00_parameters.py` or `git checkout params.xlsx documentation/PARAMETER_REFERENCE.md`.)
 
 ---
 

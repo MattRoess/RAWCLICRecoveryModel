@@ -400,7 +400,7 @@ def write_atomically(frame: pd.DataFrame, path: str) -> None:
 
 WIDTHS = {'Input_FlowID': 20, 'Output_FlowID': 22, 'Input_layer': 13,
           'Input_layer_key': 20, 'TC_target_layer': 16, 'TC_target_key': 18,
-          'value_min': 10, 'value': 10, 'value_max': 10, 'is_residual': 11,
+          'value_min': 18, 'value': 10, 'value_max': 18, 'is_residual': 11,
           'tc_type': 12,
           'process': 16, 'technology': 16, 'source': 60}
 

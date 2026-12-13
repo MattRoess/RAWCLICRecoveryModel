@@ -400,7 +400,7 @@ def report_sum_to_one(tcs: pd.DataFrame) -> None:
     the modes and running the full distributions. This says which groups it
     comes from, before a run rather than after.
     """
-    from src.sampling import group_consistency
+    from src.sampling import detect_mirror_residuals, group_consistency
 
     consistency = group_consistency(tcs)
     print("\nSUM TO 1 -- do the measured ranges agree with the constraint?")
@@ -408,6 +408,12 @@ def report_sum_to_one(tcs: pd.DataFrame) -> None:
         print("  No constrained groups: no group's modes sum to 1, so nothing "
               "is corrected.")
         return
+
+    _, mirror_notes = detect_mirror_residuals(tcs)
+    if mirror_notes:
+        print(f"  Auto-complement : {len(mirror_notes)} two-way mirror split(s) "
+              f"detected (derived automatically as 1 - other; preserves true "
+              f"triangular uncertainty without double-counting).")
 
     offset = consistency['offset'].abs()
     print(f"  {len(consistency)} constrained groups")

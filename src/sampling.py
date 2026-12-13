@@ -113,6 +113,19 @@ MAX_COLUMN = 'value_max'
 # group -- normally the loss flow. See `enforce_sum_to_one`.
 RESIDUAL_COLUMN = 'is_residual'
 
+# Plain-English marker written into `value_min` and `value_max` on
+# `is_residual = 1` rows in Excel workbooks so non-coders never see confusing
+# empty white cells. Parsed identically to blank (derived as `1 - sum(others)`).
+AUTO_BOUND_LABEL = 'auto (1 - others)'
+
+
+def is_auto_bound(value) -> bool:
+    """True for blank cells or plain-English auto-derived markers like 'auto (1 - others)'."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return True
+    text = str(value).strip().lower()
+    return text == '' or text.startswith('auto')
+
 # How close a stated range has to sit to the one the constraint already implies
 # before it counts as the same number rather than a second opinion. The bounds
 # are written to two or three decimals, so this is loose on purpose.
@@ -288,9 +301,110 @@ def check_residual_bounds(tcs: pd.DataFrame) -> None:
         f'their own:\n' + '\n'.join(lines)
         + f'\n\nA {RESIDUAL_COLUMN} row is computed as 1 - the rest of its '
         f'group on every\ndraw, so this range would be discarded rather than '
-        f'used. Either clear\n{MIN_COLUMN} and {MAX_COLUMN} and let the row be '
-        f'derived, or clear\n{RESIDUAL_COLUMN} and let it be sampled from its '
-        f'own measurement like any\nother row. See documentation/CASES.md.')
+        f'used. Either clear\n{MIN_COLUMN} and {MAX_COLUMN} (or write '
+        f'"{AUTO_BOUND_LABEL}") to let the row be\nderived, or clear '
+        f'{RESIDUAL_COLUMN} and let it be sampled from its own measurement '
+        f'like any\nother row. See documentation/CASES.md.')
+
+
+def _explicit_non_residual_mask(tcs: pd.DataFrame) -> np.ndarray:
+    """
+    True for rows where the author EXPLICITLY opted out of residual derivation
+    by writing `0`, `FALSE`, or `no` in `is_residual` (meaning two independent
+    measurements that should be conditioned rather than auto-complemented).
+    Blank cells or an absent column return False.
+    """
+    if RESIDUAL_COLUMN not in tcs.columns:
+        return np.zeros(len(tcs), dtype=bool)
+    out = np.zeros(len(tcs), dtype=bool)
+    for i, val in enumerate(tcs[RESIDUAL_COLUMN]):
+        if val is None or (isinstance(val, float) and np.isnan(val)):
+            continue
+        if isinstance(val, bool):
+            if not val:
+                out[i] = True
+            continue
+        if isinstance(val, (int, float)):
+            if float(val) == 0.0:
+                out[i] = True
+            continue
+        text = str(val).strip().lower()
+        if text in ('0', '0.0', 'false', 'no', 'n'):
+            out[i] = True
+    return out
+
+
+def detect_mirror_residuals(
+    tcs: pd.DataFrame,
+    groups: dict[tuple, np.ndarray] | None = None,
+    *,
+    tol: float = 1e-6,
+) -> tuple[np.ndarray, list[str]]:
+    """
+    Detect constrained 2-uncertain-row mirror splits where a user filled in
+    mirror `[min, mode, max]` bounds on both outputs without setting
+    `is_residual = 1` (and without explicitly opting out via `is_residual = 0`
+    or `FALSE`).
+
+    Example: recovery `[0.85, 0.90, 0.95]` + slag `[0.05, 0.10, 0.15]` with
+    `is_residual` left blank. Without complement handling, conditioning would
+    multiply the two mirror densities (`f(x)^2`), artificially narrowing the
+    uncertainty interval. Returning the loss/complement row as an automatic
+    residual preserves the exact triangular marginal on both rows without
+    double-counting and stays 100% row-order invariant.
+    """
+    n = len(tcs)
+    auto_res = np.zeros(n, dtype=bool)
+    notes: list[str] = []
+    if n == 0 or MIN_COLUMN not in tcs.columns or MAX_COLUMN not in tcs.columns:
+        return auto_res, notes
+
+    num = numeric_bounds(tcs)
+    low = num[MIN_COLUMN].to_numpy(dtype=np.float64)
+    mode = num[MODE_COLUMN].to_numpy(dtype=np.float64)
+    high = num[MAX_COLUMN].to_numpy(dtype=np.float64)
+    if groups is None:
+        groups = constrained_groups(num)
+
+    explicit_res = is_residual_mask(tcs)
+    explicit_opt_out = _explicit_non_residual_mask(tcs)
+
+    def _loss_score(idx: int) -> tuple[int, float, str]:
+        """Higher score = better candidate to act as the derived complement."""
+        row = tcs.iloc[idx]
+        tc_t = str(row.get('tc_type', '')).strip().lower()
+        out_f = str(row.get('Output_FlowID', '')).strip().lower()
+        is_loss = int(
+            tc_t == 'loss'
+            or any(tok in out_f for tok in ('loss', 'slag', 'dross', 'dust', 'landfill', 'waste', 'residue'))
+        )
+        # Prefer loss flows first, then smaller mode, then canonical identity for tie-break.
+        return (is_loss, -float(mode[idx]), _row_identity(row))
+
+    for gkey, members in groups.items():
+        if explicit_res[members].any():
+            continue
+        spread = high[members] - low[members]
+        active_rel = np.flatnonzero(spread > 1e-12)
+        if len(active_rel) != 2:
+            continue
+        a, b = int(members[active_rel[0]]), int(members[active_rel[1]])
+        if explicit_opt_out[a] or explicit_opt_out[b]:
+            continue
+        fixed_rel = np.flatnonzero(spread <= 1e-12)
+        fixed_sum = float(mode[members[fixed_rel]].sum()) if len(fixed_rel) else 0.0
+        rem = 1.0 - fixed_sum
+        if (abs(low[b] - (rem - high[a])) <= tol
+                and abs(mode[b] - (rem - mode[a])) <= tol
+                and abs(high[b] - (rem - low[a])) <= tol):
+            chosen = a if _loss_score(a) >= _loss_score(b) else b
+            kept = b if chosen == a else a
+            auto_res[chosen] = True
+            notes.append(
+                f"{tcs.iloc[chosen]['Input_FlowID']} {tcs.iloc[chosen]['TC_target_key']}: "
+                f"{tcs.iloc[chosen]['Output_FlowID']} derived as 1 - {tcs.iloc[kept]['Output_FlowID']}"
+            )
+    return auto_res, notes
 
 
 def triangular_quantile(low, mode, high, u):
@@ -858,32 +972,37 @@ def sample(tcs: pd.DataFrame, draws: int, start: int = 0, seed: int = 0,
     ).T
 
     groups = constrained_groups(tcs)
-    residual = is_residual_mask(tcs) if RESIDUAL_COLUMN in tcs.columns else None
+    explicit_residual = is_residual_mask(tcs) if RESIDUAL_COLUMN in tcs.columns else np.zeros(len(tcs), dtype=bool)
+    mirror_residual, mirror_notes = detect_mirror_residuals(tcs, groups)
+    effective_residual = explicit_residual | mirror_residual
 
-    # A group naming a residual row is settled by that row and stays on the
-    # residual rule: the residual carries no measurement of its own -- blank
-    # bounds, enforced by `check_residual_bounds` -- so there is nothing there
-    # to condition on, and for a two-row group the rule is exact anyway.
-    conditioning: dict = {'conditioned': 0, 'worst_ess': 1.0, 'worst_acceptance_rate': 1.0}
+    # A group naming a residual row (or an auto-detected 2-way mirror split where
+    # `is_residual` was left blank) is settled by exact complement `1 - sum(others)`,
+    # preserving the exact triangular marginal without double-counting densities.
+    conditioning: dict = {
+        'conditioned': 0, 'worst_ess': 1.0, 'worst_acceptance_rate': 1.0,
+        'auto_mirror_groups': len(mirror_notes),
+    }
     if rule == 'condition':
         named = {key: members for key, members in groups.items()
-                 if residual is not None and residual[members].any()}
+                 if effective_residual[members].any()}
         free = {key: members for key, members in groups.items() if key not in named}
-        values, negatives = enforce_sum_to_one(values, named, residual)
+        values, negatives = enforce_sum_to_one(values, named, effective_residual)
         labels = [f"{row['Input_FlowID']} {row['Input_layer_key']} -> "
                   f"{row['Output_FlowID']} {row['TC_target_key']}: "
                   f"min {row[MIN_COLUMN]:g}, mode {row[MODE_COLUMN]:g}, "
                   f"max {row[MAX_COLUMN]:g}"
                   for _, row in tcs.iterrows()]
         row_keys = [_row_identity(row) for _, row in tcs.iterrows()]
-        values, conditioning = condition_on_sum(
+        values, cond_stats = condition_on_sum(
             values, free,
             tcs[MIN_COLUMN].to_numpy(dtype=np.float64),
             tcs[MODE_COLUMN].to_numpy(dtype=np.float64),
             tcs[MAX_COLUMN].to_numpy(dtype=np.float64),
             seed=seed, labels=labels, start=start, row_keys=row_keys, scope=scope)
+        conditioning.update(cond_stats)
     elif rule == 'normalise':
-        values, negatives = enforce_sum_to_one(values, groups, residual)
+        values, negatives = enforce_sum_to_one(values, groups, explicit_residual)
     else:
         raise SamplingError(
             f'rule={rule!r} is not one of {", ".join(SUM_RULES)}.')

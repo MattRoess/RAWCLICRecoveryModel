@@ -1681,6 +1681,13 @@ def _write_excel_database(
         origin_col = list(df.columns).index('source_origin') + 1 if 'source_origin' in df.columns else None
         status_col = list(df.columns).index('status') + 1 if 'status' in df.columns else None
         is_metal_col = list(df.columns).index('is_metal') + 1 if 'is_metal' in df.columns else None
+        res_col = list(df.columns).index('is_residual') + 1 if 'is_residual' in df.columns else None
+        auto_bound_cols = {
+            idx for idx, cname in enumerate(df.columns, start=1)
+            if sheet_name == 'transfer_coefficients' and cname in ('value_min', 'value_max')
+        }
+        auto_italic_font = Font(name='Calibri', size=10, italic=True, color='546E7A')
+        from src.sampling import AUTO_BOUND_LABEL, is_auto_bound
         wrap_cols = {
             idx for idx, cname in enumerate(df.columns, start=1)
             if cname in ('source', 'estimation_method', 'notes', 'description')
@@ -1688,6 +1695,7 @@ def _write_excel_database(
 
         for row_idx, record in enumerate(df.itertuples(index=False, name=None), start=2):
             row_fill = None
+            is_res_row = bool(res_col and is_truthy_flag(record[res_col - 1]))
             if origin_col and record[origin_col - 1] in origin_fills:
                 row_fill = origin_fills[record[origin_col - 1]]
             elif status_col and record[status_col - 1] == 'placeholder':
@@ -1695,8 +1703,12 @@ def _write_excel_database(
             elif is_metal_col and not is_truthy_flag(record[is_metal_col - 1]):
                 row_fill = nonmetal_fill
             for col_idx, val in enumerate(record, start=1):
-                cell = ws.cell(row=row_idx, column=col_idx, value=val)
-                cell.font = bold_font if col_idx == origin_col else body_font
+                is_auto_cell = is_res_row and col_idx in auto_bound_cols and is_auto_bound(val)
+                cell = ws.cell(row=row_idx, column=col_idx, value=AUTO_BOUND_LABEL if is_auto_cell else val)
+                cell.font = (
+                    auto_italic_font if is_auto_cell
+                    else (bold_font if col_idx == origin_col else body_font)
+                )
                 cell.border = thin_border
                 if col_idx in wrap_cols:
                     cell.alignment = Alignment(horizontal='left', vertical='top', wrap_text=True)
@@ -1710,6 +1722,8 @@ def _write_excel_database(
         for col_idx, col_name in enumerate(df.columns, start=1):
             col_letter = openpyxl.utils.get_column_letter(col_idx)
             sample_len = max([len(str(col_name))] + [len(str(v)) for v in df[col_name].head(80)])
+            if col_idx in auto_bound_cols:
+                sample_len = max(sample_len, len(AUTO_BOUND_LABEL))
             max_w = 56 if col_name in ('source', 'estimation_method', 'notes') else 40
             ws.column_dimensions[col_letter].width = min(max(sample_len + 3, 11), max_w)
 

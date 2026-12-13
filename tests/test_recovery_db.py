@@ -969,6 +969,86 @@ def test_material_fate_and_halo_sankey_figures() -> None:
         run_tpl.close()
 
 
+def test_auto_residual_excel_and_mirror_split_handling() -> None:
+    """
+    Verify both halves of the non-coder residual UX upgrade:
+      1. `case_tables.write_sheet()` writes `'auto (1 - others)'` in soft grey
+         (`ECEFF1`) on `is_residual = 1` rows (with genuine floats on numeric
+         cells and a header tooltip), validates cleanly, and samples identically.
+      2. A 2-way mirror split with `is_residual` left blank is automatically
+         complemented (`1 - recovery`) preserving the exact un-squared
+         Triangular(a, c, b) standard deviation, whereas explicit `is_residual=0`
+         still invokes exact rejection conditioning (`f(x)^2`).
+    """
+    import numpy as np
+    from src.sampling import AUTO_BOUND_LABEL, detect_mirror_residuals, sample
+    from src.validate_inputs import _check_auto_bounds_on_non_residual
+
+    common = dict(Input_FlowID='F_smelt', Input_layer='material', Input_layer_key='Cu',
+                  TC_target_layer='material', TC_target_key='Cu')
+    df_mirror = pd.DataFrame([
+        dict(**common, Output_FlowID='F_recovered', value=0.90, value_min=0.85, value_max=0.95,
+             is_residual='', tc_type='recovery'),
+        dict(**common, Output_FlowID='F_slag', value=0.10, value_min=0.05, value_max=0.15,
+             is_residual='', tc_type='loss'),
+    ])
+    mask, notes = detect_mirror_residuals(df_mirror)
+    assert list(mask) == [False, True], f'Expected slag auto-complement, got {mask}'
+    assert len(notes) == 1
+
+    # Row-order invariance of mirror complement selection
+    mask_rev, _ = detect_mirror_residuals(df_mirror.iloc[::-1].reset_index(drop=True))
+    assert list(mask_rev) == [True, False], f'Row-order invariance broken: {mask_rev}'
+
+    # Sampling preserves exact Triangular(0.85, 0.90, 0.95) std (~0.02041), NOT f(x)^2 (~0.0158)
+    vals_auto, rep_auto = sample(df_mirror, draws=10_000, seed=0, rule='condition')
+    assert rep_auto['auto_mirror_groups'] == 1
+    assert np.max(np.abs(vals_auto.sum(axis=0) - 1.0)) < 1e-12
+    true_tri_std = float(np.sqrt((0.05 ** 2) / 6.0))
+    assert abs(float(np.std(vals_auto[0])) - true_tri_std) < 0.001, (
+        f'Auto-mirror std {np.std(vals_auto[0]):.5f} != exact triangular {true_tri_std:.5f}'
+    )
+
+    # Explicit opt-out (`is_residual=0`) still applies exact rejection conditioning (narrower std)
+    df_optout = df_mirror.copy()
+    df_optout['is_residual'] = '0'
+    vals_cond, rep_cond = sample(df_optout, draws=10_000, seed=0, rule='condition')
+    assert rep_cond['auto_mirror_groups'] == 0
+    assert float(np.std(vals_cond[0])) < true_tri_std - 0.002
+
+    # Write & read back styled `case.xlsx` with `auto (1 - others)` on residual rows
+    with tempfile.TemporaryDirectory() as tmp:
+        case_dir = Path(tmp) / 'styled_case'
+        df_res = pd.DataFrame([
+            dict(**common, Output_FlowID='F_recovered', value=0.90, value_min=0.85, value_max=0.95,
+                 is_residual='', tc_type='recovery'),
+            dict(**common, Output_FlowID='F_slag', value=0.10, value_min='', value_max='',
+                 is_residual='1', tc_type='loss'),
+        ])
+        path = case_tables.write_sheet(str(case_dir), 'TCs', df_res)
+        wb = openpyxl.load_workbook(path)
+        ws = wb['TCs']
+        hdr = [ws.cell(1, c).value for c in range(1, ws.max_column + 1)]
+        vmin_col = hdr.index('value_min') + 1
+        val_col = hdr.index('value') + 1
+        res_col = hdr.index('is_residual') + 1
+        assert isinstance(ws.cell(2, val_col).value, (int, float))
+        assert ws.cell(3, vmin_col).value == AUTO_BOUND_LABEL
+        assert str(ws.cell(3, vmin_col).fill.fgColor.rgb).endswith('ECEFF1')
+        assert ws.cell(1, res_col).comment is not None
+        wb.close()
+
+        read_back = case_tables.read(str(case_dir), 'TCs')
+        assert _check_auto_bounds_on_non_residual(read_back) == []
+        vals_rb, _ = sample(read_back, draws=2_000, seed=0, rule='condition')
+        assert np.max(np.abs(vals_rb.sum(axis=0) - 1.0)) < 1e-12
+
+        # Writing 'auto (1 - others)' on a non-residual row must be flagged
+        bad = read_back.copy()
+        bad.loc[1, 'is_residual'] = ''
+        assert len(_check_auto_bounds_on_non_residual(bad)) == 2
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items())
              if name.startswith('test_') and callable(value)]

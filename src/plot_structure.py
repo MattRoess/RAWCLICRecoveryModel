@@ -151,12 +151,16 @@ def tc_blocks(tcs: pd.DataFrame, edges, has_range, process_col, technology_col):
             if technology_col and rows[technology_col].iloc[0]:
                 tag += f" / {plain_label(rows[technology_col].iloc[0], 'technology')}"
         lines = []
+        from src.recovery_db import is_truthy_flag
         for _, row in rows.iterrows():
             in_k = plain_label(row['Input_layer_key'], row['Input_layer']) if row['Input_layer_key'] else 'Any'
             tg_k = plain_label(row['TC_target_key'], row['TC_target_layer'])
             text = f"{in_k} → {tg_k}:  {row['value']:g}"
             if has_range:
-                text += f"  [{row['value_min']:g}–{row['value_max']:g}]"
+                if is_truthy_flag(row.get('is_residual', '')):
+                    text += "  [auto (1 − others)]"
+                else:
+                    text += f"  [{row['value_min']:g}–{row['value_max']:g}]"
             lines.append(text)
         blocks.append((head, f'{layers}{"  ·  " + tag if tag else ""}', lines))
     return blocks

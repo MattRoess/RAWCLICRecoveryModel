@@ -977,6 +977,8 @@ def write_sheet(case: str, table: str, frame: pd.DataFrame, *,
     import tempfile
 
     from openpyxl import Workbook, load_workbook
+    from openpyxl.comments import Comment
+    from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -995,15 +997,78 @@ def write_sheet(case: str, table: str, frame: pd.DataFrame, *,
         book.remove(book.active)
         sheet = book.create_sheet(table)
 
-    sheet.append(list(frame.columns))
-    for row in frame.itertuples(index=False):
+    # For TC sheets, make residual rows visually unmistakable for non-coders:
+    # show plain-English 'auto (1 - others)' in value_min/value_max instead of
+    # confusing empty gaps, and shade the row soft grey (matching physical_rule).
+    is_tc_sheet = table in (TABLES[2], IMPROVED)
+    out_frame = frame.copy()
+    res_flags: list[bool] = [False] * len(out_frame)
+    if is_tc_sheet:
+        from src.recovery_db import is_truthy_flag
+        from src.sampling import AUTO_BOUND_LABEL, is_auto_bound
+        if 'is_residual' in out_frame.columns:
+            res_flags = [is_truthy_flag(v) for v in out_frame['is_residual']]
+            for col in ('value_min', 'value_max'):
+                if col in out_frame.columns:
+                    out_frame[col] = [
+                        AUTO_BOUND_LABEL if (is_r and is_auto_bound(v)) else v
+                        for is_r, v in zip(res_flags, out_frame[col])
+                    ]
+        # Store genuine numeric TC values as Excel floats (never "number stored as text")
+        for col in ('value', 'value_min', 'value_max'):
+            if col in out_frame.columns:
+                converted = []
+                for v in out_frame[col]:
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        converted.append(v)
+                    else:
+                        s = str(v).strip() if v is not None else ''
+                        try:
+                            converted.append(float(s) if s else '')
+                        except ValueError:
+                            converted.append(s)
+                out_frame[col] = converted
+
+    sheet.append(list(out_frame.columns))
+    for row in out_frame.itertuples(index=False):
         sheet.append(['' if value is None else value for value in row])
 
     sheet.freeze_panes = 'A2'
     style_header(sheet)
-    for index, column in enumerate(frame.columns, start=1):
+    if sheet.max_row >= 1 and sheet.max_column >= 1:
+        sheet.auto_filter.ref = f'A1:{get_column_letter(sheet.max_column)}{sheet.max_row}'
+
+    if is_tc_sheet and any(res_flags):
+        res_fill = PatternFill('solid', start_color='ECEFF1', end_color='ECEFF1')
+        auto_font = Font(italic=True, color='546E7A')
+        cols_list = list(out_frame.columns)
+        auto_cols = {cols_list.index(c) + 1 for c in ('value_min', 'value_max') if c in cols_list}
+        for row_idx, is_r in enumerate(res_flags, start=2):
+            if not is_r:
+                continue
+            for col_idx in range(1, sheet.max_column + 1):
+                cell = sheet.cell(row=row_idx, column=col_idx)
+                cell.fill = res_fill
+                if col_idx in auto_cols:
+                    cell.font = auto_font
+
+    if is_tc_sheet and 'is_residual' in out_frame.columns:
+        res_col = list(out_frame.columns).index('is_residual') + 1
+        sheet.cell(row=1, column=res_col).comment = Comment(
+            'Set to 1 on a remainder/loss row (shaded grey). Its value_min and '
+            'value_max show "auto (1 - others)" and are derived automatically '
+            'on every run as 1 - sum(other outputs). Leave blank on measured rows.',
+            'RAWCLICRecoveryModel',
+        )
+
+    eff_widths = dict(widths or {})
+    if is_tc_sheet:
+        for col in ('value_min', 'value_max'):
+            if col in out_frame.columns:
+                eff_widths[col] = max(eff_widths.get(col, 18), 18)
+    for index, column in enumerate(out_frame.columns, start=1):
         letter = get_column_letter(index)
-        sheet.column_dimensions[letter].width = (widths or {}).get(column, 18)
+        sheet.column_dimensions[letter].width = eff_widths.get(column, 18)
 
     held = [None]  # the hidden sheet, made only if something actually needs it
 
