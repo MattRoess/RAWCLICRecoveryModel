@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-16 14:35 CET  
+**Last updated:** 2026-12-16 15:25 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -145,12 +145,27 @@
     - Added `test_quantitative_metal_wheel_tcs_report_and_figure()` in `tests/test_recovery_db.py`; updated `documentation/DESIGN_recovery_database.md` and `documentation/USER_GUIDE.md`.
     - Live local Web App verified on `http://127.0.0.1:8765/` (`0` JS console errors; Tab 2 Metal Wheel toggles + Tab 5 `Metal Wheel` sheet tab confirmed).
 
+- **Element-Level UNEP Metal Wheel, Element Metal Wheel Sankeys & Steel / Cu / Al Main-vs-Side TC Splits (`2026-12-16`):**
+  - **Public EN/ISO/AA alloy elemental composition library (`data/database/alloy_compositions.csv`, `src/alloy_elements.py`, `01_database_and_translations.py`):**
+    - Harvested `26,255` elemental rows across `3,180` standard alloy grades & alloy families read-only from `../RAWCLICMaterials/MaterialElement*.xlsx` (`FeAlloys`, `AlAlloys`, `CuAlloys`, `MgAlloys`, `PermanentMagnets`, `PCBElectronics`) with exact sum-to-1 stoichiometry (`<= 2.2e-16` error); `01_database_and_translations.py` automatically refreshes `alloy_compositions.csv` whenever `../RAWCLICMaterials/` is present and preserves it otherwise.
+    - Added `src/alloy_elements.py` (`harvest_alloy_compositions`, `read_alloy_compositions`, `lookup_alloy_elements`, `evaluate_metal_wheel_elements`) using deterministic `zlib.crc32` + `PCG64DXSM` streams: Layer-3 alloy grades entering any carrier smelter/remelter are expanded into constituent chemical elements and partitioned per Monte Carlo draw across Main/Side/Loss splits with exact mass closure (`in == circ + lost`), while Layer-4 elemental studies use direct simulated draws.
+  - **Integrated literature-sourced Steel / Cu / Al Main-vs-Side TC splits (`data/database/metal_wheel.csv`, `recovery_database.xlsx`, `src/recovery_db.py`, `src/db_editor.py`):**
+    - Extended `METAL_WHEEL_COLUMNS` (19 columns) with `main_tc_min`, `main_tc_max`, `side_tc_min`, `side_tc_max`, `side_stream`, and `loss_sink`, plus `metal_wheel_split_ranges()` and legacy 10/13-column local overlay backfill in `read_metal_wheel()`.
+    - Integrated all 28 literature-referenced elements across **Steel BOF/EAF (`Fe_steel`)** (`Mn 0.20–0.80`, `Co/Ni/Cu 0.95–0.99`, `C 0.00–0.10`, `Sn 0.90–0.99`, `Ta 0.00–0.50`, `Al 0.00`, `Zn` Waelz side `0.30–0.85`), **Copper secondary smelt–refine (`Cu_smelting`)** (`Cu 0.95–0.99`, `Ag` anode slimes `0.88–0.98`, `Ni` electrolyte bleed `0.35–0.80`, `Zn` KRS oxide `0.30–0.80`, `Sn` converter slag/dust `0.05–0.65`, `In 0.00–0.40`, `Ge 0.00–0.30`, `Co 0.00–0.10`, `Ga 0.00–0.05`, `Mn/Al 0.00`), and **Aluminium remelting (`Al_remelting`)** (`Al/Ni/Cu/Ga/Ag/Sn 0.95–0.99`, `Mn 0.93–0.99`, `Zn 0.88–0.98`) with full DOI citations (`Boin & Bertram 2005`, `Hiraki et al. 2014`, `Matsubae et al. 2014`, `Ohno et al. 2014`, `Daehn et al. 2017/2019`, `Buse et al. 2014`, `Aurubis KRS`, `Avarmaa et al. 2018–2020`, `Nicol et al. 2023`, `Sineva et al. 2023`, `Raabe et al. 2022`).
+  - **New element-level Excel sheet, figures & Web App Tab 5 integration (`src/report.py`, `src/plot_monte_carlo.py`, `src/plot_flows.py`, `src/figure_style.py`, `src/webapp_backend.py`, `src/webapp_static/index.html`):**
+    - Added `metal_wheel_elements_report()` writing **`Metal Wheel (Elements)`** to `recovery_results.xlsx` (incl. `side stream` and `loss sink`) and exposed it as a clickable subtab in Web App Tab 5.
+    - Added top-level `ESSENTIAL` figures: **`metal_wheel_elements.png`** (element-level radial UNEP Metal Wheel with boxed element yields across R1–R4 + `*` high-tramp markers), **`metal_wheel_sankey_elements.png`** (3-column `Carrier wheel → Chemical element → R1–R4 outcome` Sankey with full mass balance), and **`metal_wheel_sankey_alloying.png`** (zoomed Sankey excluding Ring-1 bulk carriers so alloying, high-tramp `*`, byproduct, and Ring-4 slag-loss flows stay clear).
+    - Upgraded `src/plot_flows.py::render()` with optional per-column `label_sides` (left margin for source wheels, left of middle elements, right margin for terminal outcomes) and **exact font-metric vertical cap-height centering** (`ft2font` `horiBearingY / units_per_EM`), plus clean suppression of identical rounded brackets in `_format_interval()`.
+  - **Verification:**
+    - `../FigureTests` v0.12.0 audit: **0 faults** across all 9 audited Metal Wheel figures (element & alloy radial wheels in light/dark, full & alloying-zoom element Sankeys, and alloy-level Metal Wheel Sankeys on both L3 and L4 cases); all PNGs visually verified.
+    - Added `test_element_level_metal_wheel_and_tc_splits()` in `tests/test_recovery_db.py`.
+
 ### Full Code Test Verification
-- `99_check_all.py --code`: **10 of 10 test suites passed (198/198 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (16/16), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8).
+- `99_check_all.py --code`: **10 of 10 test suites passed (199/199 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (17/17), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8).
 - Live browser verification confirmed **0 JS console errors** across Phases A, B, C, Metal Wheel UI controls, and all 6 usability improvements.
 
 ### Current Local State & Switching Macs Note (`2026-12-16`)
-- All public code, 8-file common database (`data/database/`, incl. 13-column `metal_wheel.csv`), Web App (with Metal Wheel toggles & Tab 5 `Metal Wheel` sheet + `metal_wheel.png` / `metal_wheel_sankey.png`), tests (`198/198`), `USER_GUIDE.md/.pdf`, and `WEBAPP_USER_GUIDE.md/.pdf` are committed and pushed on `origin/main`.
+- All public code, 9-file common database (`data/database/`, incl. 19-column `metal_wheel.csv` and `alloy_compositions.csv`), Web App (with Metal Wheel toggles & Tab 5 `Metal Wheel` / `Metal Wheel (Elements)` subtabs + alloy & element Metal Wheel / Sankey figures), tests (`199/199`), `USER_GUIDE.md/.pdf`, and `WEBAPP_USER_GUIDE.md/.pdf` are committed and pushed on `origin/main`.
 - On Matthias's Mac, `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` are intentionally restored locally after each public push so his local study selection stays active without leaking any private study name to public GitHub. (Before any future commit touching `params.xlsx`, run `RECOVERY_PUBLIC_ONLY=1 ./.venv/bin/python 00_parameters.py` or `git checkout params.xlsx documentation/PARAMETER_REFERENCE.md`.)
 
 ---

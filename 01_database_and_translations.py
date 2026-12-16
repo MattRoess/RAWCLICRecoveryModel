@@ -71,6 +71,13 @@ def _sync_public_db() -> None:
         include_translations=True,
     )
     write_database(DEFAULT_DB_DIR, materials, processes, tcs, translations=translations)
+    if mat_dir is not None:
+        from src.alloy_elements import harvest_alloy_compositions
+        alloy_df = harvest_alloy_compositions(mat_dir)
+        if not alloy_df.empty:
+            (DEFAULT_DB_DIR / 'alloy_compositions.csv').write_text(
+                alloy_df.to_csv(index=False), encoding='utf-8',
+            )
     n_metals = int(materials['is_metal'].sum()) if len(materials) else 0
     print(f'Public database synced : {DEFAULT_DB_DIR}')
     print(f'  materials={len(materials)} ({n_metals} metals/alloys/assemblies), '

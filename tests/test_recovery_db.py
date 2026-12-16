@@ -1388,6 +1388,156 @@ def test_quantitative_metal_wheel_tcs_report_and_figure() -> None:
         assert any('Min ≤ Mode ≤ Max' in e for e in errs), errs
 
 
+def test_element_level_metal_wheel_and_tc_splits() -> None:
+    """
+    Verify:
+      1. `alloy_compositions.csv` loads public EN/ISO/AA alloy compositions with
+         exact sum-to-1 stoichiometry.
+      2. Literature-sourced Main/Side/Loss TC splits (`Steel_TC_split`,
+         `Cu_TC_split`, `Al_TC_split`) in `metal_wheel.csv` and
+         `metal_wheel_split_ranges()`.
+      3. `evaluate_metal_wheel_elements()` expands Layer-3 alloy grades to
+         constituent elements with exact per-draw mass conservation, detects
+         high-tramp elements (`Fe*` in Al), and preserves direct Layer-4 draws.
+      4. `Metal Wheel (Elements)` Excel sheet, `figure_metal_wheel_elements()`,
+         and `figure_metal_wheel_sankey_elements()` (full & alloying-zoom).
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    from src import case_tables, plot_flows
+    from src.alloy_elements import (
+        _index_alloy_compositions,
+        evaluate_metal_wheel_elements,
+        read_alloy_compositions,
+    )
+    from src.monte_carlo import solve_draws
+    from src.params_schema import Params
+    from src.plot_monte_carlo import figure_metal_wheel_elements
+    from src.recovery_db import (
+        fill_case_from_db,
+        lookup_metal_wheel,
+        metal_wheel_split_ranges,
+        read_metal_wheel,
+    )
+    from src.report import metal_wheel_elements_report
+
+    # 1. Public alloy_compositions.csv loads cleanly and sums to 1.0 per alloy.
+    comp_df = read_alloy_compositions(DEFAULT_DB_DIR)
+    assert not comp_df.empty and comp_df['material_key'].nunique() >= 2500
+    idx = _index_alloy_compositions(comp_df)
+    for key in ('en aw-5754', 'p235gh', 'cw024a'):
+        assert key in idx, f'{key} missing from alloy_compositions.csv'
+        assert abs(sum(v[1] for v in idx[key].values()) - 1.0) < 1e-6
+
+    # 2. Integrated Main/Side/Loss TC split ranges across Steel, Cu, Al.
+    mw = read_metal_wheel(DEFAULT_DB_DIR)
+    fe_zn = lookup_metal_wheel('Fe_steel', 'Zn', 'element', metal_wheel=mw)
+    m_rng, s_rng = metal_wheel_split_ranges(fe_zn)
+    assert abs(s_rng[0] - 0.30) < 1e-6 and abs(s_rng[2] - 0.85) < 1e-6
+    assert abs(m_rng[2] - 0.01) < 1e-6
+
+    fe_c = lookup_metal_wheel('Fe_steel', 'C', 'element', metal_wheel=mw)
+    m_c, _ = metal_wheel_split_ranges(fe_c)
+    assert abs(m_c[0] - 0.0) < 1e-6 and abs(m_c[2] - 0.10) < 1e-6
+
+    cu_ag = lookup_metal_wheel('Cu_smelting', 'Ag', 'element', metal_wheel=mw)
+    _, s_ag = metal_wheel_split_ranges(cu_ag)
+    assert abs(s_ag[0] - 0.88) < 1e-6 and abs(s_ag[2] - 0.98) < 1e-6
+
+    cu_ni = lookup_metal_wheel('Cu_smelting', 'Ni', 'element', metal_wheel=mw)
+    _, s_ni = metal_wheel_split_ranges(cu_ni)
+    assert abs(s_ni[0] - 0.35) < 1e-6 and abs(s_ni[2] - 0.80) < 1e-6
+
+    al_al = lookup_metal_wheel('Al_remelting', 'Al', 'element', metal_wheel=mw)
+    m_al, _ = metal_wheel_split_ranges(al_al)
+    assert abs(m_al[0] - 0.95) < 1e-6 and abs(m_al[2] - 0.99) < 1e-6
+
+    # 3. Synthetic Layer-3 alloy study -> automatic element expansion & figures!
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / 'mw_l3_alloys'
+        inp = folder / 'input_data'
+        inp.mkdir(parents=True)
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/Flow ID': 'F1-2', 'Substance_main_parent': 'Assembly', 'Value': 10000.0, 'Unit': 'kg'},
+        ]).to_csv(inp / 'inputs.csv', index=False)
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'housing', 'Layer 3': '', 'Layer 4': '', 'Value': 0.50},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'frame', 'Layer 3': '', 'Layer 4': '', 'Value': 0.30},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'coil', 'Layer 3': '', 'Layer 4': '', 'Value': 0.20},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'housing', 'Layer 3': 'EN AW-5754', 'Layer 4': '', 'Value': 1.00},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'frame', 'Layer 3': 'P235GH', 'Layer 4': '', 'Value': 1.00},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'coil', 'Layer 3': 'CW024A', 'Layer 4': '', 'Value': 1.00},
+        ]).to_csv(inp / 'composition.csv', index=False)
+        procs = pd.DataFrame([
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F2-3_al', 'process': 'Sorting', 'technology': 'ECS', 'keyed_at': 'component', 'role': 'intermediate', 'carrier_system': ''},
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F2-4_fe', 'process': 'Sorting', 'technology': 'Magnetic', 'keyed_at': 'component', 'role': 'intermediate', 'carrier_system': ''},
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F2-5_cu', 'process': 'Sorting', 'technology': 'Manual', 'keyed_at': 'component', 'role': 'intermediate', 'carrier_system': ''},
+            {'Input_FlowID': 'F2-3_al', 'Output_FlowID': 'F3-0_al', 'process': 'Al remelting', 'technology': 'Secondary', 'keyed_at': 'material', 'role': 'recovered', 'carrier_system': 'Al_remelting'},
+            {'Input_FlowID': 'F2-3_al', 'Output_FlowID': 'F3-0_dross', 'process': 'Al remelting', 'technology': 'Secondary', 'keyed_at': 'material', 'role': 'loss', 'carrier_system': 'Al_remelting'},
+            {'Input_FlowID': 'F2-4_fe', 'Output_FlowID': 'F4-0_steel', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'material', 'role': 'recovered', 'carrier_system': 'Fe_steel'},
+            {'Input_FlowID': 'F2-4_fe', 'Output_FlowID': 'F4-0_slag', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'material', 'role': 'loss', 'carrier_system': 'Fe_steel'},
+            {'Input_FlowID': 'F2-5_cu', 'Output_FlowID': 'F5-0_cu', 'process': 'Cu smelting', 'technology': 'Secondary', 'keyed_at': 'material', 'role': 'recovered', 'carrier_system': 'Cu_smelting'},
+            {'Input_FlowID': 'F2-5_cu', 'Output_FlowID': 'F5-0_slag', 'process': 'Cu smelting', 'technology': 'Secondary', 'keyed_at': 'material', 'role': 'loss', 'carrier_system': 'Cu_smelting'},
+        ])
+        case_tables.write_sheet(str(folder), 'processes', procs)
+        from tools import make_skeleton
+        skel = make_skeleton.build(str(folder), with_tc_type=True)
+        for i, r in skel.iterrows():
+            if r['Input_FlowID'] == 'F1-2':
+                target_out = {'housing': 'F2-3_al', 'frame': 'F2-4_fe', 'coil': 'F2-5_cu'}[r['TC_target_key']]
+                val = '1.0' if r['Output_FlowID'] == target_out else '0.0'
+                skel.at[i, 'value'] = val
+                skel.at[i, 'value_min'] = val
+                skel.at[i, 'value_max'] = val
+                skel.at[i, 'source'] = 'test sorting'
+        case_tables.write_sheet(str(folder), 'TCs', skel)
+        fill_case_from_db(str(folder), fill_metal_wheel_tcs=True)
+
+        run = solve_draws(str(folder), LAYERS, draws=200, seed=0, scenario='', years='', quiet=True)
+        try:
+            res = evaluate_metal_wheel_elements(run, str(folder))
+            assert res.has_alloy_expansion is True
+            assert len(res.records) >= 10
+            # Exact per-draw mass conservation for every element!
+            for rec in res.records:
+                err = float(abs(rec['in_mean'] - (rec['circ_mean'] + rec['lost_mean'])))
+                assert err < 1e-6 * max(1.0, rec['in_mean']), (rec['element'], err)
+            edf = metal_wheel_elements_report(run, str(folder))
+            assert not edf.empty
+            # Fe in Al_remelting flagged as high-tramp; Si in Fe_steel lost to slag (0%).
+            fe_in_al = edf[(edf['carrier system'] == 'Al_remelting') & (edf['element'] == 'Fe')].iloc[0]
+            assert fe_in_al['mw status'] == 'tramp element'
+            si_in_fe = edf[(edf['carrier system'] == 'Fe_steel') & (edf['element'] == 'Si')].iloc[0]
+            assert float(si_in_fe['effective circular %']) == 0.0
+
+            summary = run.keys.copy()
+            summary['mean'] = run.values.mean(axis=1)
+            summary['p2_5'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.025)))
+            summary['p50'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.50)))
+            summary['p97_5'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.975)))
+            summary['deterministic'] = summary['mean']
+            params = Params()
+            params.run.data_folder = str(folder)
+            wb = Path(tmp) / 'results_l3.xlsx'
+            sheets = write_report_workbook(str(wb), params, run, summary, run.tcs,
+                                           pd.read_csv(inp / 'composition.csv', keep_default_na=False),
+                                           case=str(folder))
+            assert 'Metal Wheel (Elements)' in sheets
+
+            for fig in (
+                figure_metal_wheel_elements(run, 'light', 'kg'),
+                figure_metal_wheel_elements(run, 'dark', 'kg'),
+                plot_flows.figure_metal_wheel_sankey_elements('mw_l3', run, 'kg', 'light', 2030, exclude_carriers=False),
+                plot_flows.figure_metal_wheel_sankey_elements('mw_l3', run, 'kg', 'light', 2030, exclude_carriers=True),
+            ):
+                assert fig is not None
+                plt.close(fig)
+        finally:
+            run.close()
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items())
              if name.startswith('test_') and callable(value)]

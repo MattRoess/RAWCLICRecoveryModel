@@ -202,7 +202,9 @@ def folder_for(out_dir: str, case: str, scenario: str = '') -> str:
 # somebody decides it belongs in the six.
 ESSENTIAL = ('structure', 'structure_coefficients', 'over_time',
              'recovery_rate', 'material_fate', 'metal_wheel',
-             'metal_wheel_sankey', 'total', 'pdf_all')
+             'metal_wheel_elements', 'metal_wheel_sankey',
+             'metal_wheel_sankey_elements', 'metal_wheel_sankey_alloying',
+             'total', 'pdf_all')
 
 # The same, one file per resource: `account_Nd`, `losses_copper`. A grid of six
 # was unreadable, so each resource gets its own figure and they all belong at

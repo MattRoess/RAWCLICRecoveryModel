@@ -145,6 +145,8 @@ METAL_WHEEL_COLUMNS = [
     'carrier_system', 'carrier_resource', 'element', 'wheel_ring',
     'default_tc_type', 'fate_phase', 'tramp_risk', 'separable_byproduct',
     'typical_recovery_min', 'typical_recovery_mode', 'typical_recovery_max',
+    'main_tc_min', 'main_tc_max', 'side_tc_min', 'side_tc_max',
+    'side_stream', 'loss_sink',
     'source', 'notes',
 ]
 
@@ -577,27 +579,29 @@ def read_metal_wheel(
         loc = _read_table_csv_or_xlsx(
             local_path, 'metal_wheel.csv', 'metal_wheel', METAL_WHEEL_COLUMNS)
         if not loc.empty:
-            # Backfill blank typical_recovery_* fields in older 10-column local
+            # Backfill blank numeric/metadata fields in older 10/13-column local
             # overlays from the matching public base row instead of blanking them.
-            range_cols = ('typical_recovery_min', 'typical_recovery_mode', 'typical_recovery_max')
+            backfill_cols = (
+                'typical_recovery_min', 'typical_recovery_mode', 'typical_recovery_max',
+                'main_tc_min', 'main_tc_max', 'side_tc_min', 'side_tc_max',
+                'side_stream', 'loss_sink',
+            )
             if not base.empty:
-                base_ranges = {
-                    (_cell_text(r.carrier_system).lower(), _cell_text(r.element).lower()): (
-                        _cell_text(r.typical_recovery_min),
-                        _cell_text(r.typical_recovery_mode),
-                        _cell_text(r.typical_recovery_max),
+                base_vals = {
+                    (_cell_text(r.carrier_system).lower(), _cell_text(r.element).lower()): tuple(
+                        _cell_text(getattr(r, c, '')) for c in backfill_cols
                     )
                     for r in base.itertuples(index=False)
                 }
                 loc = loc.copy()
                 for idx, r in loc.iterrows():
-                    if not any(_cell_text(r[c]) for c in range_cols):
-                        hit = base_ranges.get((
-                            _cell_text(r['carrier_system']).lower(),
-                            _cell_text(r['element']).lower(),
-                        ))
-                        if hit and any(hit):
-                            for col_c, val_c in zip(range_cols, hit):
+                    hit = base_vals.get((
+                        _cell_text(r['carrier_system']).lower(),
+                        _cell_text(r['element']).lower(),
+                    ))
+                    if hit:
+                        for col_c, val_c in zip(backfill_cols, hit):
+                            if not _cell_text(r[col_c]) and val_c:
                                 loc.at[idx, col_c] = val_c
             return _merge_overlay(base, loc, ['carrier_system', 'element'])
     return base.reset_index(drop=True)
@@ -769,6 +773,55 @@ def metal_wheel_typical_range(mw_entry: dict | None) -> tuple[float, float, floa
     if lo > md + 1e-9 or md > hi + 1e-9:
         return None
     return (lo, md, hi)
+
+
+def metal_wheel_split_ranges(
+    mw_entry: dict | None,
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """
+    Return `((main_min, main_mode, main_max), (side_min, side_mode, side_max))`
+    for one `metal_wheel.csv` entry:
+      - `main_*`: fraction staying in the main alloy / carrier metal stream
+      - `side_*`: fraction separated and recovered in a dedicated by-product stream
+      - `loss = 1 - main - side`
+
+    Falls back smoothly to `typical_recovery_*` and `wheel_ring` when explicit
+    `main_tc_*` / `side_tc_*` cells are blank.
+    """
+    zero = (0.0, 0.0, 0.0)
+    if mw_entry is None:
+        return zero, zero
+
+    ring = _cell_text(mw_entry.get('wheel_ring', ''))
+    typ = metal_wheel_typical_range(mw_entry) or zero
+
+    m_lo = _to_float(mw_entry.get('main_tc_min', ''))
+    m_hi = _to_float(mw_entry.get('main_tc_max', ''))
+    s_lo = _to_float(mw_entry.get('side_tc_min', ''))
+    s_hi = _to_float(mw_entry.get('side_tc_max', ''))
+
+    if m_lo is not None or m_hi is not None:
+        lo = max(0.0, min(1.0, float(m_lo if m_lo is not None else m_hi)))
+        hi = max(lo, min(1.0, float(m_hi if m_hi is not None else lo)))
+        # Use typical_recovery_mode if this is primarily a main-stream row and mode lies in [lo, hi]
+        md = typ[1] if (ring in ('1_carrier', '2_dissolve_alloy') and lo - 1e-9 <= typ[1] <= hi + 1e-9) else 0.5 * (lo + hi)
+        main_rng = (lo, max(lo, min(hi, md)), hi)
+    elif ring in ('1_carrier', '2_dissolve_alloy'):
+        main_rng = typ
+    else:
+        main_rng = zero
+
+    if s_lo is not None or s_hi is not None:
+        lo = max(0.0, min(1.0, float(s_lo if s_lo is not None else s_hi)))
+        hi = max(lo, min(1.0, float(s_hi if s_hi is not None else lo)))
+        md = typ[1] if (ring in ('2_dissolve_refinable', '3_byproduct_dust_slag') and lo - 1e-9 <= typ[1] <= hi + 1e-9) else 0.5 * (lo + hi)
+        side_rng = (lo, max(lo, min(hi, md)), hi)
+    elif ring in ('2_dissolve_refinable', '3_byproduct_dust_slag'):
+        side_rng = typ
+    else:
+        side_rng = zero
+
+    return main_rng, side_rng
 
 
 def metal_wheel_group_partition(

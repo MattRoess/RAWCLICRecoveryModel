@@ -255,16 +255,16 @@ def _format_interval(mean: float, low: float, high: float, unit: str = '') -> st
         m_s, l_s, h_s = mean * scale, low * scale, high * scale
         use_int = (ref * scale) >= 9.95
         fmt = (lambda v: f'{v:,.0f}') if use_int else (lambda v: f'{v:,.1f}')
-        tol = 0.5 if use_int else 0.05
-        if abs(h_s - l_s) < tol:
-            return f'{fmt(m_s)} {shown}'
-        return f'{fmt(m_s)} {shown} [{fmt(l_s)}–{fmt(h_s)}]'
+        m_txt, l_txt, h_txt = fmt(m_s), fmt(l_s), fmt(h_s)
+        if l_txt == h_txt:
+            return f'{m_txt} {shown}'
+        return f'{m_txt} {shown} [{l_txt}–{h_txt}]'
     use_int = ref >= 9.95
     fmt = (lambda v: f'{v:,.0f}') if use_int else (lambda v: f'{v:,.1f}')
-    tol = 0.5 if use_int else 0.05
-    if abs(high - low) < tol:
-        return fmt(mean)
-    return f'{fmt(mean)} [{fmt(low)}–{fmt(high)}]'
+    m_txt, l_txt, h_txt = fmt(mean), fmt(low), fmt(high)
+    if l_txt == h_txt:
+        return m_txt
+    return f'{m_txt} [{l_txt}–{h_txt}]'
 
 
 def _unit_phrase(unit: str) -> str:
@@ -1639,7 +1639,8 @@ def render(nodes, links, column, title, subtitle, theme: str,
            legend: list[tuple[str | None, str | None]] | None = None,
            names: dict[str, str] | None = None,
            node_colours: dict[str, str] | None = None,
-           unit: str = ''):
+           unit: str = '',
+           label_sides: dict[int, str] | None = None):
     """
     Lay out and draw a Sankey. Bar height and ribbon width are mass.
 
@@ -1663,7 +1664,7 @@ def render(nodes, links, column, title, subtitle, theme: str,
     base_width = 1280 if intervals else 1100
     base_height = 760 if intervals else 600
     base_right = 280 if intervals else 190
-    gap = 46 if intervals else 30
+    gap = 52 if intervals else 34
 
     # Columns: outputs (bars nothing leaves) all go to the far right.
     sources = {s for s, _, _ in links}
@@ -1700,7 +1701,16 @@ def render(nodes, links, column, title, subtitle, theme: str,
         full_text = f'{wrapped_name}\n{num_txt}'
         node_texts[node] = (wrapped_name, full_text)
 
-    # Right margin fits the widest line on the rightmost column (name OR interval).
+    label_sides = label_sides or {}
+    # Margin sizing fits the widest text line on left-labelled col 0 and right-labelled max_col.
+    left_nodes = columns.get(0, []) if label_sides.get(0) == 'left' else []
+    max_left_chars = max(
+        (max(len(line) for line in node_texts[n][1].split('\n')) for n in left_nodes),
+        default=0,
+    )
+    pad_left = left
+    plot_left = max(pad_left, int(max_left_chars * 6.0) + 38) if left_nodes else pad_left
+
     right_nodes = columns.get(max_col, list(nodes))
     max_right_chars = max(
         (max(len(line) for line in node_texts[n][1].split('\n')) for n in right_nodes),
@@ -1709,8 +1719,8 @@ def render(nodes, links, column, title, subtitle, theme: str,
     right = max(base_right, int(max_right_chars * 6.0) + 46)
     min_span = 220 if intervals else 195
     width = max(
-        base_width + (right - base_right),
-        left + right + node_width + max(1, max_col) * min_span,
+        base_width + (right - base_right) + (plot_left - pad_left),
+        plot_left + right + node_width + max(1, max_col) * min_span,
     )
 
     # Legend geometry: size cells cleanly for 9.5 pt Luciole so entries never touch.
@@ -1745,47 +1755,55 @@ def render(nodes, links, column, title, subtitle, theme: str,
     # so `scale` never collapses or turns negative.
     tallest = max(sum(nodes[n] for n in group) for group in columns.values())
     busiest = max(len(group) for group in columns.values())
-    min_usable = max(320, gap * max(busiest - 1, 0) + 260)
+    min_usable = max(360, gap * max(busiest - 1, 0) + 320)
     plot_height = max(base_height, top + bottom + min_usable)
     usable = plot_height - top - bottom
     scale = (usable - gap * max(busiest - 1, 0)) / tallest if tallest else 1.0
-    span = (width - left - right - node_width) / max(1, max(columns) or 1)
+    span = (width - plot_left - right - node_width) / max(1, max(columns) or 1)
 
     box: dict[str, tuple[float, float, float]] = {}
+    node_col_idx: dict[str, int] = {}
     cursor: dict[str, dict[str, float]] = {}
     for index, group in columns.items():
         y = top
         for node in group:
             size = max(nodes[node] * scale, 1.5)
-            box[node] = (left + index * span, y, size)
+            box[node] = (plot_left + index * span, y, size)
+            node_col_idx[node] = index
             cursor[node] = {'out': y, 'in': y}
             y += size + gap
 
     # Pre-compute label positions so stacked labels never push into the bottom legend.
-    placed_labels: list[tuple[str, float, float, str]] = []
+    placed_labels: list[tuple[str, float, float, str, str]] = []
     placed_boxes: list[tuple[float, float, float]] = []
     max_label_bottom = plot_height - bottom
     for node, (x, y, size) in box.items():
         wrapped_name, full_text = node_texts[node]
-        text_x = x + node_width + 8
-        # Optical centring for Luciole: descenders on the label shift the
-        # multi-line va='center' bounding box slightly relative to capitals.
-        lift = (0.085 if any(ch in wrapped_name for ch in 'gjpqy') else 0.050) * text_size
-        text_y = y + size / 2.0 + lift
+        side = label_sides.get(node_col_idx[node], 'right')
+        if side == 'left':
+            text_x = x - 8
+            ha = 'right'
+        else:
+            text_x = x + node_width + 8
+            ha = 'left'
+        # Initial optical centring (refined below using exact font metrics).
+        text_y = y + size / 2.0
         block = 15.5 * (full_text.count('\n') + 1)
+        shifted = False
         while any(
             abs(text_x - px) < 120 and abs(text_y - py) < 0.5 * (block + pb) + 2.0
             for px, py, pb in placed_boxes
         ):
             text_y += block
+            shifted = True
         placed_boxes.append((text_x, text_y, block))
-        placed_labels.append((node, text_x, text_y, full_text))
+        placed_labels.append((node, text_x, text_y, full_text, ha, shifted, y + size / 2.0))
         max_label_bottom = max(max_label_bottom, text_y + block / 2.0)
 
     plot_height = max(plot_height, int(np.ceil(max_label_bottom + bottom)))
     height = plot_height
     if placed_legend:
-        height += 32 + (placed_legend[-1][0] + 1) * row_height
+        height += 48 + (placed_legend[-1][0] + 1) * row_height
 
     figure, axes, colours = canvas(width, height, theme)
     label(axes, left, 24, title, 14.5, colours['title'], 'normal')
@@ -1845,20 +1863,62 @@ def render(nodes, links, column, title, subtitle, theme: str,
     for node, (x, y, size) in box.items():
         axes.add_patch(Rectangle((x, y), node_width, size, facecolor=colour[node],
                                  edgecolor='none'))
-    for _, text_x, text_y, full_text in placed_labels:
-        axes.text(text_x, text_y, full_text, fontsize=text_size, color=colours['node'],
-                  fontweight='normal', ha='left', va='center', linespacing=1.25,
-                  parse_math=False,
-                  bbox=dict(facecolor=colours['bg'], edgecolor='none', alpha=0.85, pad=1.5))
+    bar_text_targets: list[tuple] = []
+    for _, text_x, text_y, full_text, ha, shifted, mid_y in placed_labels:
+        t_obj = axes.text(
+            text_x, text_y, full_text, fontsize=text_size, color=colours['node'],
+            fontweight='normal', ha=ha, va='center', linespacing=1.25,
+            parse_math=False,
+            bbox=dict(facecolor=colours['bg'], edgecolor='none', alpha=0.85, pad=1.5),
+        )
+        if not shifted:
+            bar_text_targets.append((t_obj, mid_y))
 
     for l_row, l_col, l_name, swatch in placed_legend:
         lx = left + l_col * cell
-        ly = plot_height + 6 + l_row * row_height
+        ly = plot_height + 22 + l_row * row_height
         axes.add_patch(Rectangle((lx, ly), 12, 10, facecolor=swatch, edgecolor='none',
                                  alpha=0.85))
-        # Match exact 8.0 pt box-to-label gap and Luciole capital-height centering.
-        axes.text(lx + 20, ly + 5.0 + 0.107 * legend_size, l_name, fontsize=legend_size,
-                  color=colours['node'], ha='left', va='center', parse_math=False)
+        t_leg = axes.text(lx + 20, ly + 5.0, l_name, fontsize=legend_size,
+                          color=colours['node'], ha='left', va='center', parse_math=False)
+        bar_text_targets.append((t_leg, ly + 5.0))
+
+    # Align every unshifted bar label and legend entry to the exact vertical middle
+    # of its bar/swatch using the active font's real cap height and last-line baseline.
+    if bar_text_targets:
+        from matplotlib import ft2font
+        from matplotlib.font_manager import findfont, get_font
+        from matplotlib.text import Text
+        figure.canvas.draw()
+        renderer = figure.canvas.get_renderer()
+        pt_px = renderer.points_to_pixels(1.0)
+        no_scale = getattr(ft2font, 'LoadFlags', None)
+        no_scale_flag = no_scale.NO_SCALE if no_scale is not None else ft2font.LOAD_NO_SCALE
+        cap_cache: dict[str, float] = {}
+        for t_obj, target_mid_y in bar_text_targets:
+            try:
+                layout_box, info, _ = t_obj._get_layout(renderer)
+                ext = Text.get_window_extent(t_obj, renderer)
+                anchor = ext.y0 - layout_box.y0
+                baselines = [
+                    anchor + (item[2][1] if len(item) == 3 else item[3])
+                    for item in info if item[0].strip()
+                ]
+                if not baselines:
+                    continue
+                fpath = findfont(t_obj.get_fontproperties())
+                if fpath not in cap_cache:
+                    fnt = get_font(fpath)
+                    cap_cache[fpath] = fnt.load_char(ord('H'), flags=no_scale_flag).horiBearingY / fnt.units_per_EM
+                sz_px = renderer.points_to_pixels(t_obj.get_fontsize())
+                cap_mid_px = 0.5 * ((baselines[0] + cap_cache[fpath] * sz_px) + baselines[-1])
+                bar_mid_px = axes.transData.transform((0.0, target_mid_y))[1]
+                # Display y increases upwards; data y in canvas() increases downwards.
+                delta_pt = (cap_mid_px - bar_mid_px) / pt_px
+                if abs(delta_pt) > 0.05:
+                    t_obj.set_y(float(t_obj.get_position()[1]) + delta_pt)
+            except Exception:
+                continue
     return figure
 
 
@@ -1869,7 +1929,7 @@ def _patch_filled(x0, x1, top0, top1, thickness, shade) -> PathPatch:
 
 
 def _draw(sankey: Sankey, title: str, subtitle: str, theme: str, split: str, unit: str,
-          intervals=None, link_intervals=None):
+          intervals=None, link_intervals=None, label_sides=None):
     return render(sankey.nodes, sankey.links,
                   assign_columns(list(sankey.nodes), sankey.links),
                   title, subtitle, theme, intervals=intervals, roles=sankey.roles,
@@ -1877,7 +1937,7 @@ def _draw(sankey: Sankey, title: str, subtitle: str, theme: str, split: str, uni
                   segment_colours=sankey.band_colours or None,
                   legend=legend_of(sankey, split, unit) or None,
                   names=sankey.names, node_colours=sankey.node_colours,
-                  unit=unit)
+                  unit=unit, label_sides=label_sides)
 
 
 # =============================================================================
@@ -2201,6 +2261,265 @@ def _flow_figure_for_draws(run, tcs, element, unit, theme, year, roles, title,
     return _draw(sankey, title, subtitle, theme, split, unit,
                  intervals=intervals,
                  link_intervals=None if split == 'metal_wheel' else link_intervals)
+
+
+def figure_metal_wheel_sankey_elements(
+    case: str,
+    run,
+    unit: str,
+    theme: str,
+    year=None,
+    *,
+    exclude_carriers: bool = False,
+    max_elements: int | None = None,
+):
+    """
+    Element-level UNEP Metal Wheel Sankey (3-column DAG):
+
+        Carrier wheel process  -->  Chemical element  -->  UNEP Metal Wheel fate
+
+    Uses `src.alloy_elements.evaluate_metal_wheel_elements()` so Layer-3 alloy
+    studies expand each alloy grade via `alloy_compositions.csv` (RAWCLICMaterials)
+    and partition every element per Monte Carlo draw across Main/Side/Loss splits
+    from `metal_wheel.csv`, while Layer-4 elemental studies use direct draws.
+
+    - `exclude_carriers=False`: full elemental mass balance across all rings.
+    - `exclude_carriers=True`: zoomed view excluding Ring-1 bulk carrier metals
+      so alloying, high-tramp (`*`), byproduct, and Ring-4 slag-loss elements are
+      clearly visible.
+    """
+    from src.alloy_elements import evaluate_metal_wheel_elements
+    from src.recovery_db import read_metal_wheel
+    from src.report import _case_local_db
+
+    case_folder = getattr(run, 'case', '') or ''
+    res = evaluate_metal_wheel_elements(run, case_folder, year=str(year) if year is not None else None)
+    if not res.records:
+        return None
+
+    recs = [r for r in res.records if (r['ring_num'] != 1 if exclude_carriers else True)]
+    if not recs:
+        return None
+
+    local_db = _case_local_db(case_folder)
+    wheel = read_metal_wheel(local_db=local_db)
+    hub_by_carrier: dict[str, str] = {}
+    if not wheel.empty:
+        for csys in {r['carrier_system'] for r in recs}:
+            sub = wheel[wheel['carrier_system'].str.lower() == csys.lower()]
+            r1 = sub[sub['wheel_ring'].astype(str).str.startswith('1_')]
+            hub_by_carrier[csys] = (str(r1.iloc[0]['element']).strip()
+                                    if not r1.empty else csys.split('_')[0])
+
+    # Determine per-record outcome draw split (exact per-draw mass conservation).
+    def _rec_outcome_draws(rec: dict) -> dict[str, np.ndarray]:
+        out: dict[str, np.ndarray] = {}
+        sep = rec['sep_rec_draws']
+        ret = rec['ret_draws']
+        bp = rec['byproduct_draws']
+        lost = rec['lost_draws']
+        if float(sep.mean()) > 1e-12:
+            k = 'R1_carrier' if rec['ring_num'] == 1 else 'R2_refinable'
+            out[k] = out[k] + sep if k in out else sep.copy()
+        if float(ret.mean()) > 1e-12:
+            k = 'R2_tramp' if rec['tramp_risk'] == 'high' else 'R2_alloy'
+            out[k] = out[k] + ret if k in out else ret.copy()
+        if float(bp.mean()) > 1e-12:
+            out['R3_byproduct'] = out['R3_byproduct'] + bp if 'R3_byproduct' in out else bp.copy()
+        if float(lost.mean()) > 1e-12:
+            out['R4_metallurgical_loss'] = (
+                out['R4_metallurgical_loss'] + lost if 'R4_metallurgical_loss' in out else lost.copy()
+            )
+        return out
+
+    # Decide Column-1 bar keys: merge identical (ring, tramp) elements across carriers,
+    # separate elements that play distinct metallurgical roles (e.g. Fe carrier vs Fe* in Al,
+    # or Si retained in Al vs Si lost in Fe slag).
+    el_sigs: dict[str, set[tuple[int, bool]]] = {}
+    for rec in recs:
+        el_sigs.setdefault(rec['element'], set()).add((rec['ring_num'], rec['tramp_risk'] == 'high'))
+
+    def _elem_bar_key_label(rec: dict) -> tuple[str, str]:
+        el = rec['element']
+        hub = hub_by_carrier.get(rec['carrier_system'], rec['carrier_system'].split('_')[0])
+        is_tramp = rec['tramp_risk'] == 'high'
+        if rec['ring_num'] == 1:
+            return f'{el}::carrier::{rec["carrier_system"]}', el
+        if is_tramp:
+            return f'{el}::tramp::{rec["carrier_system"]}', f'{el}* (tramp in {hub})'
+        if len(el_sigs.get(el, set())) > 1:
+            return f'{el}::{rec["carrier_system"]}', f'{el} (in {hub})'
+        return el, el
+
+    # Aggregate raw element totals to pick top N and fold tiny trace tails cleanly.
+    cap = max_elements if max_elements is not None else (12 if exclude_carriers else 10)
+    raw_elem_mass: dict[str, float] = {}
+    raw_elem_label: dict[str, str] = {}
+    for rec in recs:
+        ek, elbl = _elem_bar_key_label(rec)
+        raw_elem_mass[ek] = raw_elem_mass.get(ek, 0.0) + rec['in_mean']
+        raw_elem_label[ek] = elbl
+
+    ranked_elems = sorted(raw_elem_mass, key=lambda k: (-raw_elem_mass[k], k))
+    if len(ranked_elems) > cap + 1:
+        kept_elems = set(ranked_elems[:cap])
+        n_folded = len(ranked_elems) - cap
+    else:
+        kept_elems = set(ranked_elems)
+        n_folded = 0
+
+    n_draws = run.values.shape[1]
+    zeros = lambda: np.zeros(n_draws, dtype=np.float64)
+
+    carrier_draws: dict[str, np.ndarray] = {}
+    carrier_names: dict[str, str] = {}
+    elem_draws: dict[str, np.ndarray] = {}
+    elem_names: dict[str, str] = {}
+    elem_outcome_mass: dict[str, dict[str, float]] = {}
+    out_draws: dict[str, np.ndarray] = {}
+    ce_seg_draws: dict[tuple[str, str], dict[str, np.ndarray]] = {}
+    eo_draws: dict[tuple[str, str], np.ndarray] = {}
+
+    for rec in recs:
+        csys = rec['carrier_system']
+        cid = f'CARRIER::{csys}'
+        hub = hub_by_carrier.get(csys, csys.split('_')[0])
+        proc_lbl = rec['process'] or plain_label(csys, 'process')
+        carrier_names[cid] = f'{proc_lbl} · {hub} wheel'
+
+        ek_raw, elbl_raw = _elem_bar_key_label(rec)
+        if ek_raw in kept_elems:
+            eid = f'ELEM::{ek_raw}'
+            elem_names[eid] = elbl_raw
+        else:
+            eid = 'ELEM::__OTHER__'
+            elem_names[eid] = f'Other trace elements ({n_folded})'
+
+        od = _rec_outcome_draws(rec)
+        if not od:
+            continue
+
+        carrier_draws[cid] = carrier_draws.get(cid, zeros()) + rec['in_draws']
+        elem_draws[eid] = elem_draws.get(eid, zeros()) + rec['in_draws']
+        for okey, arr in od.items():
+            oid = f'OUT::{okey}'
+            out_draws[oid] = out_draws.get(oid, zeros()) + arr
+            seg_bucket = ce_seg_draws.setdefault((cid, eid), {})
+            seg_bucket[okey] = seg_bucket.get(okey, zeros()) + arr
+            eo_draws[(eid, oid)] = eo_draws.get((eid, oid), zeros()) + arr
+            em = elem_outcome_mass.setdefault(eid, {})
+            em[okey] = em.get(okey, 0.0) + float(arr.mean())
+
+    nodes: dict[str, float] = {}
+    names: dict[str, str] = {}
+    roles: dict[str, str] = {}
+    node_colours: dict[str, str] = {}
+    intervals: dict[str, tuple[float, float]] = {}
+
+    for cid, arr in carrier_draws.items():
+        m = float(arr.mean())
+        if m <= 1e-12:
+            continue
+        nodes[cid] = m
+        names[cid] = carrier_names[cid]
+        roles[cid] = 'intermediate'
+        node_colours[cid] = NEUTRAL
+        lo, hi = np.percentile(arr, [2.5, 97.5])
+        intervals[cid] = (float(lo), float(hi))
+
+    for eid, arr in elem_draws.items():
+        m = float(arr.mean())
+        if m <= 1e-12:
+            continue
+        nodes[eid] = m
+        names[eid] = elem_names[eid]
+        roles[eid] = 'intermediate'
+        dom = max(elem_outcome_mass[eid].items(), key=lambda kv: kv[1])[0]
+        node_colours[eid] = MW_OUTCOME_COLOUR.get(dom, NEUTRAL)
+        lo, hi = np.percentile(arr, [2.5, 97.5])
+        intervals[eid] = (float(lo), float(hi))
+
+    for oid, arr in out_draws.items():
+        m = float(arr.mean())
+        if m <= 1e-12:
+            continue
+        okey = oid.split('::', 1)[1]
+        nodes[oid] = m
+        names[oid] = MW_OUTCOME_LABEL.get(okey, okey)
+        roles[oid] = 'loss' if okey == 'R4_metallurgical_loss' else 'recovered'
+        node_colours[oid] = MW_OUTCOME_COLOUR.get(okey, NEUTRAL)
+        lo, hi = np.percentile(arr, [2.5, 97.5])
+        intervals[oid] = (float(lo), float(hi))
+
+    links: list[tuple[str, str, float]] = []
+    segments: dict[tuple[str, str], dict[str, float]] = {}
+    present_outcomes: set[str] = set()
+
+    for (cid, eid), omap in ce_seg_draws.items():
+        if cid not in nodes or eid not in nodes:
+            continue
+        seg = {ok: float(a.mean()) for ok, a in omap.items() if float(a.mean()) > 1e-12}
+        tot = sum(seg.values())
+        if tot <= 1e-12:
+            continue
+        links.append((cid, eid, tot))
+        segments[(cid, eid)] = seg
+        present_outcomes.update(seg)
+
+    for (eid, oid), arr in eo_draws.items():
+        if eid not in nodes or oid not in nodes:
+            continue
+        m = float(arr.mean())
+        if m <= 1e-12:
+            continue
+        okey = oid.split('::', 1)[1]
+        links.append((eid, oid, m))
+        segments[(eid, oid)] = {okey: m}
+        present_outcomes.add(okey)
+
+    if not links:
+        return None
+
+    ordered_keys = sorted(present_outcomes, key=lambda k: MW_OUTCOME_ORDER.get(k, 99))
+    sankey = Sankey(
+        nodes=nodes,
+        links=links,
+        names=names,
+        roles=roles,
+        node_colours=node_colours,
+        segments=segments,
+        counted=f'{len(carrier_draws)} wheels, {len(elem_draws)} element groups',
+        band_order=ordered_keys,
+        band_colours={k: MW_OUTCOME_COLOUR.get(k, NEUTRAL) for k in ordered_keys},
+    )
+
+    yr_txt = f', {res.year}' if res.year else ''
+    case_disp = plain_label(case)
+    unit_txt = _unit_phrase(unit)
+    basis_note = (
+        'Alloys expanded via RAWCLICMaterials; R1–R4 Main/Side/Loss splits from UNEP Metal Wheel.'
+        if res.has_alloy_expansion
+        else 'Direct Layer-4 elemental flows partitioned across UNEP Metal Wheel Rings 1–4.'
+    )
+    if exclude_carriers:
+        title = f'{case_disp} — alloying, tramp & slag-loss elements (Metal Wheel){yr_txt}'
+        subtitle = (
+            f'Zoomed view excluding Ring-1 bulk carrier metals (* = high tramp risk). '
+            f'Monte Carlo ({n_draws:,} runs; {unit_txt}). {basis_note} '
+            f'Expected mass and [P2.5–P97.5] beside each bar.'
+        )
+    else:
+        title = f'{case_disp} — element-level UNEP Metal Wheel outcomes{yr_txt}'
+        subtitle = (
+            f'Carrier wheel → element → metallurgical fate (* = high tramp risk). '
+            f'Monte Carlo ({n_draws:,} runs; {unit_txt}). {basis_note} '
+            f'Expected mass and [P2.5–P97.5] beside each bar.'
+        )
+    return _draw(
+        sankey, title, subtitle, theme, 'metal_wheel', unit,
+        intervals=intervals,
+        label_sides={0: 'left', 1: 'left', 2: 'right'},
+    )
 
 
 # =============================================================================

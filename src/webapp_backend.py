@@ -1494,15 +1494,27 @@ def get_results(study_id: str = '', case_folder: str = '') -> dict:
             else:
                 essential_figs.append(item)
 
-    # Order essential figures with material_fate, metal_wheel, metal_wheel_sankey & total first!
-    order_hint = {'material_fate': 0, 'metal_wheel': 1, 'metal_wheel_sankey': 2,
-                  'total': 3, 'recovery_rate': 4, 'over_time': 5,
-                  'pdf_all': 6, 'structure': 7, 'structure_coefficients': 8}
+    # Order essential figures with material_fate, Metal Wheel (alloy + element) & total first!
+    order_hint = {
+        'material_fate': 0,
+        'metal_wheel': 1,
+        'metal_wheel_elements': 2,
+        'metal_wheel_sankey': 3,
+        'metal_wheel_sankey_elements': 4,
+        'metal_wheel_sankey_alloying': 5,
+        'total': 6,
+        'recovery_rate': 7,
+        'over_time': 8,
+        'pdf_all': 9,
+        'structure': 10,
+        'structure_coefficients': 11,
+    }
     essential_figs.sort(key=lambda x: (order_hint.get(x['stem'], 99), x['stem']))
 
     tables = {}
     if xlsx.exists():
-        for sh in ('Overview', 'Recovered', 'Material fate', 'Metal Wheel', 'Sensitivity (GSA)', 'Mass balance'):
+        for sh in ('Overview', 'Recovered', 'Material fate', 'Metal Wheel',
+                   'Metal Wheel (Elements)', 'Sensitivity (GSA)', 'Mass balance'):
             tables[sh] = _read_excel_sheet_records(xlsx, sh)
 
     return {

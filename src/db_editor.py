@@ -429,6 +429,12 @@ def get_table_schema(table: str, db_dir: Path, *, fallback_db_dir: Path | None =
             {'name': 'typical_recovery_min', 'label': 'Typical Recovery / Retention Min (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.90 (0.00 for Ring 4)'},
             {'name': 'typical_recovery_mode', 'label': 'Typical Recovery / Retention Mode (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.94 (0.00 for Ring 4)'},
             {'name': 'typical_recovery_max', 'label': 'Typical Recovery / Retention Max (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.97 (0.00 for Ring 4)'},
+            {'name': 'main_tc_min', 'label': 'Main Alloy Stream TC Min (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.95 (stays in metal)'},
+            {'name': 'main_tc_max', 'label': 'Main Alloy Stream TC Max (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.99 (stays in metal)'},
+            {'name': 'side_tc_min', 'label': 'Side Byproduct Stream TC Min (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.30 (e.g. Waelz / slimes)'},
+            {'name': 'side_tc_max', 'label': 'Side Byproduct Stream TC Max (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.85 (e.g. Waelz / slimes)'},
+            {'name': 'side_stream', 'label': 'Side Byproduct Stream', 'type': 'text', 'required': False, 'placeholder': 'e.g. EAF/BOF dust -> Waelz kiln -> Zn smelter'},
+            {'name': 'loss_sink', 'label': 'Loss Sink (Chemical Form)', 'type': 'text', 'required': False, 'placeholder': 'e.g. Al2O3 in steel slag'},
             {'name': 'source', 'label': 'Reference Source', 'type': 'textarea', 'required': True, 'placeholder': 'e.g. UNEP (2013) Metal Wheel'},
             {'name': 'notes', 'label': 'Notes', 'type': 'textarea', 'placeholder': 'Metallurgical partitioning explanation'},
         ],
@@ -707,6 +713,18 @@ def _validate_row(
             rec['typical_recovery_min'] = '0.00'
             rec['typical_recovery_mode'] = '0.00'
             rec['typical_recovery_max'] = '0.00'
+        for lo_c, hi_c, lbl in (
+            ('main_tc_min', 'main_tc_max', 'Main TC'),
+            ('side_tc_min', 'side_tc_max', 'Side TC'),
+        ):
+            v_lo = _parse_unit_float(rec[lo_c], f'{lbl} Min', errors, required=False)
+            v_hi = _parse_unit_float(rec[hi_c], f'{lbl} Max', errors, required=False)
+            if v_lo is not None and v_hi is not None and v_lo > v_hi + 1e-9:
+                errors.append(f'{lbl} Min must be ≤ {lbl} Max (got [{v_lo}, {v_hi}]).')
+            if v_lo is not None:
+                rec[lo_c] = f'{v_lo:.2f}'
+            if v_hi is not None:
+                rec[hi_c] = f'{v_hi:.2f}'
         if not rec['source']:
             errors.append('Reference Source is required.')
 

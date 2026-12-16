@@ -52,7 +52,8 @@ WIDTHS = {'Year': 8, 'Stock/Flow ID': 24, 'Layer 1': 10, 'Layer 2': 12,
           'carrier system': 18, 'process': 28, 'input flow': 20,
           'output flow': 20, 'display name': 28, 'metal wheel element': 18,
           'wheel ring': 24, 'fate phase': 24, 'mw typical %': 20,
-          'mw status': 20}
+          'mw status': 20, 'basis': 32, 'source alloys': 34,
+          'side stream': 38, 'loss sink': 38}
 
 
 def terminal_flows(tcs: pd.DataFrame) -> set[str]:
@@ -942,6 +943,19 @@ def mass_balance(summary: pd.DataFrame, tcs: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def metal_wheel_elements_report(run, case: str) -> pd.DataFrame:
+    """
+    Element-level UNEP Metal Wheel partitioning across all active metallurgical
+    carrier systems (expanding Layer-3 alloy grades via `alloy_compositions.csv`
+    when needed, or using direct Layer-4 draws).
+    """
+    from src.alloy_elements import evaluate_metal_wheel_elements
+
+    if run is None or getattr(run, 'values', None) is None or not len(run.values):
+        return pd.DataFrame()
+    return evaluate_metal_wheel_elements(run, case).dataframe()
+
+
 def write(path: str, params, run, summary: pd.DataFrame, tcs: pd.DataFrame,
           composition: pd.DataFrame, case: str = '') -> list[str]:
     """Write the workbook. Returns the sheet names written."""
@@ -949,6 +963,7 @@ def write(path: str, params, run, summary: pd.DataFrame, tcs: pd.DataFrame,
 
     active_case = case or params.run.data_folder
     mw_sheet = metal_wheel_report(summary, tcs, active_case, run=run)
+    mw_elem_sheet = metal_wheel_elements_report(run, active_case)
     sheets = {
         'Overview': overview(params, run, case=active_case),
         'Recovered': recovered(summary, tcs, active_case, run=run),
@@ -956,6 +971,8 @@ def write(path: str, params, run, summary: pd.DataFrame, tcs: pd.DataFrame,
     }
     if not mw_sheet.empty:
         sheets['Metal Wheel'] = mw_sheet
+    if not mw_elem_sheet.empty:
+        sheets['Metal Wheel (Elements)'] = mw_elem_sheet
     sheets.update({
         'Contributions': contributions(summary, tcs, active_case),
         'Sensitivity (GSA)': gsa_for_run(run, case=active_case),
