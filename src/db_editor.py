@@ -426,6 +426,9 @@ def get_table_schema(table: str, db_dir: Path, *, fallback_db_dir: Path | None =
             {'name': 'fate_phase', 'label': 'Thermodynamic Fate Phase', 'type': 'text', 'required': True, 'placeholder': 'e.g. anode_slime, slag, alloy_solution'},
             {'name': 'tramp_risk', 'label': 'Tramp-Element Risk', 'type': 'select', 'required': True, 'options': list(TRAMP_RISKS), 'default': 'none'},
             {'name': 'separable_byproduct', 'label': 'Separable Byproduct', 'type': 'checkbox', 'default': 'False'},
+            {'name': 'typical_recovery_min', 'label': 'Typical Recovery / Retention Min (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.90 (0.00 for Ring 4)'},
+            {'name': 'typical_recovery_mode', 'label': 'Typical Recovery / Retention Mode (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.94 (0.00 for Ring 4)'},
+            {'name': 'typical_recovery_max', 'label': 'Typical Recovery / Retention Max (0–1)', 'type': 'number', 'required': False, 'placeholder': 'e.g. 0.97 (0.00 for Ring 4)'},
             {'name': 'source', 'label': 'Reference Source', 'type': 'textarea', 'required': True, 'placeholder': 'e.g. UNEP (2013) Metal Wheel'},
             {'name': 'notes', 'label': 'Notes', 'type': 'textarea', 'placeholder': 'Metallurgical partitioning explanation'},
         ],
@@ -680,6 +683,30 @@ def _validate_row(
         if rec['tramp_risk'] not in TRAMP_RISKS:
             errors.append(f"Tramp Risk must be one of {TRAMP_RISKS} (got {rec['tramp_risk']!r}).")
         rec['separable_byproduct'] = _bool_str(rec['separable_byproduct'])
+        mw_min = _parse_unit_float(rec['typical_recovery_min'], 'Typical Recovery Min', errors, required=False)
+        mw_mode = _parse_unit_float(rec['typical_recovery_mode'], 'Typical Recovery Mode', errors, required=False)
+        mw_max = _parse_unit_float(rec['typical_recovery_max'], 'Typical Recovery Max', errors, required=False)
+        if any(v is not None for v in (mw_min, mw_mode, mw_max)):
+            if mw_mode is None:
+                errors.append('Typical Recovery Mode is required when Min or Max is set.')
+            else:
+                lo = mw_mode if mw_min is None else mw_min
+                hi = mw_mode if mw_max is None else mw_max
+                if lo > mw_mode + 1e-9 or mw_mode > hi + 1e-9:
+                    errors.append(
+                        f'Metal Wheel typical bounds must satisfy Min ≤ Mode ≤ Max (got [{lo}, {mw_mode}, {hi}]).'
+                    )
+                if rec['wheel_ring'] == '4_lost_slag_gas' and hi > 1e-6:
+                    warnings.append(
+                        'Ring-4 elements normally have typical_recovery = 0.00 (thermodynamically lost to slag/gas).'
+                    )
+                rec['typical_recovery_min'] = f'{lo:.2f}'
+                rec['typical_recovery_mode'] = f'{mw_mode:.2f}'
+                rec['typical_recovery_max'] = f'{hi:.2f}'
+        elif rec['wheel_ring'] == '4_lost_slag_gas':
+            rec['typical_recovery_min'] = '0.00'
+            rec['typical_recovery_mode'] = '0.00'
+            rec['typical_recovery_max'] = '0.00'
         if not rec['source']:
             errors.append('Reference Source is required.')
 

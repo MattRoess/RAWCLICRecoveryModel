@@ -274,7 +274,8 @@ def _write_results(folder, params, draws: int, tables, run) -> int:
                        params.figures.enabled(), params.figures.dpi,
                        params.figures.theme, params.run.working_unit,
                        case=folder, resources=params.figures.resources,
-                       scenario=params.run.scenario)
+                       scenario=params.run.scenario,
+                       draw_metal_wheel=params.figures.metal_wheel)
     for figure_path in written:
         print(f'{figure_path}')
 

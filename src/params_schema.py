@@ -516,6 +516,11 @@ class FigureParams:
     # format, which multiplies quickly -- set to False for the total only.
     element_figures: bool = True
 
+    # DRAW THE RADIAL UNEP METAL WHEEL FIGURE (`metal_wheel.png`) in Stage 04
+    # whenever the case contains metallurgical carrier-system processes.
+    # SAFE TO CHANGE: yes.
+    metal_wheel: bool = True
+
     # WHICH RESOURCES THE FIGURES COVER. Empty means use the case's own
     # `resources` setting in its `source` sheet (or study definition in
     # `data/database/studies.csv`), or every resource the case resolves ordered
@@ -646,7 +651,7 @@ class Params:
             issues.append(f"sankey_nodes is {self.figures.sankey_nodes!r}, but must be "
                           f"one of {', '.join(repr(m) for m in valid_sankey_nodes)}")
 
-        valid_sankey_splits = ('component_material', 'material', 'component', 'element', 'none')
+        valid_sankey_splits = ('component_material', 'material', 'component', 'element', 'metal_wheel', 'none')
         if str(self.figures.sankey_split).strip().lower() not in valid_sankey_splits:
             issues.append(f"sankey_split is {self.figures.sankey_split!r}, but must be "
                           f"one of {', '.join(repr(s) for s in valid_sankey_splits)}")

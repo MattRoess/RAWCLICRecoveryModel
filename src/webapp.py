@@ -225,6 +225,7 @@ class RecoveryHandler(BaseHTTPRequestHandler):
                 self._send_json(backend.autofill_tcs(
                     body.get('case', ''),
                     metal_wheel_zeros=bool(body.get('metal_wheel_zeros', True)),
+                    metal_wheel_tcs=bool(body.get('metal_wheel_tcs', True)),
                     expected_mtime=body.get('expected_mtime'),
                     force=bool(body.get('force', False)),
                 ))
@@ -285,6 +286,7 @@ class RecoveryHandler(BaseHTTPRequestHandler):
                     draws=draws_int,
                     fill_db=bool(body.get('fill_db', False)),
                     metal_wheel_zeros=bool(body.get('metal_wheel_zeros', False)),
+                    metal_wheel_tcs=bool(body.get('metal_wheel_tcs', False)),
                     code_only=bool(body.get('code_only', False)),
                 ))
                 return

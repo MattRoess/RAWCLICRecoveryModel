@@ -83,25 +83,55 @@ from src.figure_style import (
 )
 from src.params_schema import Params, current
 from src.recovery_model_optimized import RecoveryModelOptimized
+from src.units import MASS_UNITS, scale_for
 
 LAYERS = ['Layer 1', 'Layer 2', 'Layer 3', 'Layer 4']
 LAYER_NAMES = ['product', 'component', 'material', 'element']
 
 # What a ribbon can be split by, as the layers whose values make up a band.
+# `'metal_wheel'` is a metallurgical outcome banding derived from
+# `metal_wheel.csv` + `processes` + `tc_type` (backward-propagated exactly
+# from terminal outcomes through the network).
 SPLITS = {
     'none': (),
     'component': ('Layer 2',),
     'material': ('Layer 3',),
     'element': ('Layer 4',),
     'component_material': ('Layer 2', 'Layer 3'),
+    'metal_wheel': ('__metal_wheel__',),
 }
 SPLIT_WORDS = {
     'component': 'component',
     'material': 'alloy / material',
     'element': 'element',
     'component_material': 'component and alloy',
+    'metal_wheel': 'UNEP Metal Wheel outcome',
 }
 DEFAULT_SPLIT = 'component_material'
+
+# Ordered UNEP Metal Wheel Sankey outcome categories: (key, label, CVD-safe hex).
+MW_OUTCOMES: tuple[tuple[str, str, str], ...] = (
+    ('R1_carrier',             'R1 Carrier metal',          '#0077BB'),
+    ('R2_refinable',           'R2 Refinable co-product',   '#33BBEE'),
+    ('R2_alloy',               'R2 Retained in alloy',      '#009988'),
+    ('R2_tramp',               'R2 High-tramp in alloy',    '#AA3377'),
+    ('R3_byproduct',           'R3 Separable byproduct',    '#EECC66'),
+    ('R4_metallurgical_loss',  'R4 Smelter slag / dross',   '#CC3311'),
+    ('recovered_other',        'Recovered (other)',         '#332288'),
+    ('pre_smelter_loss',       'Sorting / mechanical loss', '#666666'),
+    ('handoff',                'Handed off (external)',     '#B0B0B0'),
+)
+MW_OUTCOME_LABEL = {k: lbl for k, lbl, _ in MW_OUTCOMES}
+MW_OUTCOME_COLOUR = {k: col for k, _, col in MW_OUTCOMES}
+MW_OUTCOME_ORDER = {k: idx for idx, (k, _, _) in enumerate(MW_OUTCOMES)}
+MW_SHORT_TAG = {
+    'R1_carrier': 'R1 Carrier',
+    'R2_refinable': 'R2 Refinable',
+    'R2_alloy': 'R2 Alloy',
+    'R2_tramp': 'R2 Tramp*',
+    'R3_byproduct': 'R3 Byproduct',
+    'R4_metallurgical_loss': 'R4 Lost',
+}
 
 # Mass a split cannot place: parent rows with no children at the split's depth.
 UNRESOLVED = '(not broken down)'
@@ -125,10 +155,10 @@ CVD_EXTENDED_POOL = (
     '#e69f00',  # amber
     '#56b4e9',  # sky blue
     '#cc79a7',  # reddish purple
-    '#332288',  # indigo
     '#44aa99',  # teal
     '#882255',  # wine
     '#ddcc77',  # sand
+    '#332288',  # indigo
     '#0077bb',  # strong blue
     '#ee7733',  # orange
     '#009988',  # cyan-teal
@@ -142,7 +172,7 @@ CVD_EXTENDED_POOL = (
 SUBTITLE_CHARS = 150     # kept for callers that read it
 SUBTITLE_WRAP = 115
 SUBTITLE_STEP = 17
-NAME_WRAP = 28
+NAME_WRAP = 30
 
 # Between a process's name and its technology on a bar: `Steelmaking · EAF`.
 TECH_JOIN = ' \u00b7 '
@@ -186,6 +216,62 @@ def unit_drawn(params: Params) -> str:
     every inflow into -- NOT the inputs' declared unit, which was out by 1e6.
     """
     return params.run.working_unit
+
+
+def _compact_num(size: float) -> str:
+    """Round cleanly: >= 10 -> integer (`150`, `77`), < 10 -> 1 decimal (`8.2`, `1.5`)."""
+    a = abs(size)
+    if a >= 9.95:
+        return f'{size:,.0f}'
+    if a >= 0.05:
+        return f'{size:,.1f}'
+    return f'{size:,.2g}'
+
+
+def _format_mass(value: float, unit: str = '') -> str:
+    """
+    Format a mass cleanly rounded with an auto-scaled SI unit
+    (`mg`, `g`, `kg`, `t`, `kt`, `Mt`) — e.g. `150 kt`, `77 kt`, `8.2 kt`, `1.5 Mt`.
+    """
+    if not np.isfinite(value):
+        return ''
+    if abs(value) <= 1e-12:
+        return f'0 {unit}'.strip()
+    if unit and unit in MASS_UNITS:
+        scale, shown = scale_for([abs(value)], unit)
+        return f'{_compact_num(value * scale)} {shown}'
+    return _compact_num(value)
+
+
+def _format_interval(mean: float, low: float, high: float, unit: str = '') -> str:
+    """
+    Format a Monte Carlo bar's mean and 95% interval in ONE shared auto-scaled
+    unit (`77 kt [75–79]`, `8.2 kt [7.9–8.5]`), omitting redundant `[x–x]`
+    brackets on deterministic bars with negligible spread.
+    """
+    ref = max(abs(mean), abs(high), abs(low))
+    if unit and unit in MASS_UNITS and ref > 1e-12:
+        scale, shown = scale_for([ref], unit)
+        m_s, l_s, h_s = mean * scale, low * scale, high * scale
+        use_int = (ref * scale) >= 9.95
+        fmt = (lambda v: f'{v:,.0f}') if use_int else (lambda v: f'{v:,.1f}')
+        tol = 0.5 if use_int else 0.05
+        if abs(h_s - l_s) < tol:
+            return f'{fmt(m_s)} {shown}'
+        return f'{fmt(m_s)} {shown} [{fmt(l_s)}–{fmt(h_s)}]'
+    use_int = ref >= 9.95
+    fmt = (lambda v: f'{v:,.0f}') if use_int else (lambda v: f'{v:,.1f}')
+    tol = 0.5 if use_int else 0.05
+    if abs(high - low) < tol:
+        return fmt(mean)
+    return f'{fmt(mean)} [{fmt(low)}–{fmt(high)}]'
+
+
+def _unit_phrase(unit: str) -> str:
+    """Human-readable mass-unit note for Sankey subtitles."""
+    if unit and unit in MASS_UNITS:
+        return 'mass auto-scaled (kg, t, kt, Mt)'
+    return f'mass in {unit}' if unit else 'mass'
 
 
 def replay(folder: str, tables: dict | None = None,
@@ -335,6 +421,8 @@ def _effective_split(flows: dict[str, pd.DataFrame], split: str) -> str:
     """
     if split == 'none' or split not in SPLITS:
         return 'none'
+    if split == 'metal_wheel':
+        return 'metal_wheel'
     populated: set[str] = set()
     for frame in flows.values():
         if frame is None or not len(frame):
@@ -453,9 +541,11 @@ def material_name(key: str) -> str:
 
 
 def part_name(key: str, split: str) -> str:
-    """A legend entry: `Frame · SteelAlloy`, or one name."""
+    """A legend entry: `Frame · SteelAlloy`, Metal Wheel outcome, or one name."""
     if key == UNRESOLVED:
         return key
+    if split == 'metal_wheel' and key in MW_OUTCOME_LABEL:
+        return MW_OUTCOME_LABEL[key]
     if KEY_JOIN in key:
         parent, child = key.split(KEY_JOIN, 1)
         return f'{component_name(parent)}{KEY_JOIN}{material_name(child)}'
@@ -1102,7 +1192,7 @@ def process_sankey(flows: dict[str, pd.DataFrame], resource: str | None = None,
                    roles: dict[str, str] | None = None, params: Params | None = None) -> Sankey | None:
     """The deterministic picture with processes as bars. None if flow IDs are not `F<a>-<b>`."""
     eff_split = _effective_split(flows, split) if resource is None else 'none'
-    layers = SPLITS.get(eff_split, ())
+    layers = () if eff_split == 'metal_wheel' else SPLITS.get(eff_split, ())
     depths = {flow: int(depth_of(frame).min()) for flow, frame in flows.items()
               if frame is not None and len(frame)}
     stage = component_stage(depths, _components_setting(params))
@@ -1122,7 +1212,7 @@ def flow_sankey(edges, flows, resource: str | None = None, split: str = 'none',
                 roles: dict[str, str] | None = None) -> Sankey | None:
     """Flow-mode picture: one bar per flow, ribbons are transfers between flows."""
     eff_split = _effective_split(flows, split) if resource is None else 'none'
-    layers = SPLITS.get(eff_split, ())
+    layers = () if eff_split == 'metal_wheel' else SPLITS.get(eff_split, ())
     nodes = {flow: mass(frame, resource) for flow, frame in flows.items()}
     nodes = {flow: value for flow, value in nodes.items() if value > 1e-12}
     links, segments = [], {}
@@ -1203,11 +1293,292 @@ def _colour(sankey: Sankey, split: str) -> None:
             sankey.node_colours[bar] = colours[bar.split(':', 1)[1]]
 
 
+def _terminal_resources_from_flows(
+    flows: dict[str, pd.DataFrame],
+    resource: str | None = None,
+) -> dict[str, dict[str, float]]:
+    """Leaf `{resource: mass}` breakdown for every flow in deterministic `flows`."""
+    from src.report import _leaf_rows
+
+    out: dict[str, dict[str, float]] = {}
+    for fid, frame in flows.items():
+        if frame is None or not len(frame):
+            continue
+        sub = frame
+        if resource is not None:
+            mask = shallowest_of(frame, resource)
+            sub = frame[mask]
+        else:
+            sub = _leaf_rows(frame)
+        if sub.empty:
+            continue
+        res_col = resource_of(sub)
+        vals = pd.to_numeric(sub['Value'], errors='coerce').fillna(0.0)
+        bucket: dict[str, float] = {}
+        for r, v in zip(res_col, vals):
+            r_s = str(r).strip()
+            fv = float(v)
+            if r_s and fv > 1e-12:
+                bucket[r_s] = bucket.get(r_s, 0.0) + fv
+        if bucket:
+            out[str(fid)] = bucket
+    return out
+
+
+def _terminal_resources_from_run(
+    run,
+    year,
+    resource: str | None = None,
+) -> dict[str, dict[str, float]]:
+    """Leaf `{resource: mean_mass}` breakdown per flow for one year of a `MonteCarloRun`."""
+    from src.report import _leaf_rows
+
+    keys = run.keys
+    if keys is None or keys.empty or run.values.size == 0:
+        return {}
+    same_year = keys['Year'].astype(str).to_numpy() == str(year)
+    if not same_year.any():
+        return {}
+    sub = keys.loc[same_year].copy()
+    sub['__mean'] = run.values[same_year].mean(axis=1)
+    if resource is not None:
+        mask = shallowest_of(sub, resource)
+        sub = sub[mask]
+    else:
+        sub = _leaf_rows(sub)
+    if sub.empty:
+        return {}
+    sub['__res'] = resource_of(sub)
+    out: dict[str, dict[str, float]] = {}
+    for (fid, r), grp in sub.groupby(['Stock/Flow ID', '__res'], sort=False):
+        r_s = str(r).strip()
+        mv = float(grp['__mean'].sum())
+        if r_s and mv > 1e-12:
+            out.setdefault(str(fid), {})[r_s] = mv
+    return out
+
+
+def _apply_metal_wheel_to_sankey(
+    sankey: Sankey,
+    case_folder: str | None,
+    terminal_resources: dict[str, dict[str, float]],
+    *,
+    tcs: pd.DataFrame | None = None,
+    roles: dict[str, str] | None = None,
+    band_by_metal_wheel: bool = False,
+    annotate_bars: bool = True,
+) -> bool:
+    """
+    Overlay UNEP (2013) Metal Wheel outcomes onto an assembled `Sankey`.
+
+    - Annotates smelter process bars (`P4`, `P5`, ...) with their Metal Wheel
+      carrier symbol (`· Fe wheel`, `· Cu wheel`, `· Al wheel`) and terminal
+      metallurgical output bars with their active Metal Wheel outcome tag
+      (`· R1 Carrier`, `· R2 Alloy`, `· R2 Tramp*`, `· R3 Byproduct`, `· R4 Lost`).
+    - When `band_by_metal_wheel=True`, backward-propagates exact terminal
+      Metal Wheel fate shares through the DAG so every ribbon from collection
+      to final output is colour-coded by its final UNEP Metal Wheel outcome.
+
+    Returns True when at least one metallurgical carrier system was found.
+    """
+    if not case_folder or not os.path.isdir(case_folder):
+        return False
+    from src import case_tables
+    from src.recovery_db import lookup_metal_wheel
+    from src.report import (
+        _carrier_edges,
+        _case_local_db,
+        _resolve_tc_type_map,
+        _tc_type_for_row,
+    )
+
+    if tcs is None and case_tables.exists(case_folder, 'TCs'):
+        try:
+            tcs = case_tables.read(case_folder, 'TCs')
+        except Exception:
+            tcs = pd.DataFrame()
+    if tcs is None or tcs.empty:
+        return False
+
+    local_db = _case_local_db(case_folder)
+    tc_type_map, flow_meta, wheel, rules = _resolve_tc_type_map(
+        tcs, case_folder, local_db=local_db,
+    )
+    edges = _carrier_edges(tcs, case_folder, wheel, rules, local_db=local_db)
+    if not edges or wheel.empty:
+        return False
+
+    # Carrier symbol per carrier_system (e.g. Fe_steel -> Fe, REE_magnet -> REE)
+    hub_by_csys: dict[str, str] = {}
+    for csys in {e['carrier_system'] for e in edges}:
+        sub = wheel[wheel['carrier_system'].str.lower() == csys.lower()]
+        r1 = sub[sub['wheel_ring'].astype(str).str.startswith('1_')]
+        if len(r1) == 1:
+            hub_by_csys[csys] = str(r1['element'].iloc[0]).strip()
+        else:
+            hub_by_csys[csys] = str(csys).split('_')[0]
+
+    carrier_by_outflow: dict[str, tuple[str, str, str]] = {}
+    carrier_by_proc: dict[str, tuple[str, str]] = {}
+    for e in edges:
+        csys = e['carrier_system']
+        sym = hub_by_csys.get(csys, csys.split('_')[0])
+        carrier_by_outflow[e['output_flow']] = (csys, e['role'], sym)
+        m = FLOW_ID.match(e['output_flow'])
+        if m and m['a'] != '0':
+            carrier_by_proc[m['a']] = (csys, sym)
+
+    eff_roles = dict(roles or {})
+    for bar, rl in sankey.roles.items():
+        eff_roles.setdefault(bar, rl)
+
+    def _classify_pair(out_flow: str, res: str) -> str:
+        if out_flow in carrier_by_outflow:
+            csys, role, _ = carrier_by_outflow[out_flow]
+            if role == 'loss':
+                return 'R4_metallurgical_loss'
+            if res.lower() == 'rest':
+                return 'R4_metallurgical_loss'
+            mw = lookup_metal_wheel(csys, res, '', metal_wheel=wheel, rules=rules)
+            tc_t = _tc_type_for_row(out_flow, res, tc_type_map, flow_meta, wheel, rules)
+            if mw is None:
+                return 'R1_carrier'
+            ring = str(mw.get('wheel_ring', '')).strip()
+            tramp = str(mw.get('tramp_risk', 'none')).strip().lower()
+            if ring == '4_lost_slag_gas':
+                return 'R4_metallurgical_loss'
+            if ring == '3_byproduct_dust_slag':
+                return 'R3_byproduct'
+            if ring == '2_dissolve_refinable' and tc_t != 'retention':
+                return 'R2_refinable'
+            if tc_t == 'retention' or ring == '2_dissolve_alloy':
+                return 'R2_tramp' if tramp == 'high' else 'R2_alloy'
+            return 'R1_carrier'
+        role = eff_roles.get(out_flow, '').lower()
+        if not role:
+            low = out_flow.lower()
+            if any(w in low for w in HANDOFF_WORDS):
+                role = 'handoff'
+            elif any(w in low for w in LOSS_WORDS):
+                role = 'loss'
+            else:
+                role = 'recovered'
+        if role == 'handoff':
+            return 'handoff'
+        if role == 'loss':
+            return 'pre_smelter_loss'
+        return 'recovered_other'
+
+    # Compute terminal outcome breakdown for every sink bar (no outgoing links).
+    sources_set = {s for s, _, _ in sankey.links}
+    sink_bars = [b for b in sankey.nodes if b not in sources_set]
+    terminal_fate: dict[str, dict[str, float]] = {}
+    for bar in sink_bars:
+        res_map = terminal_resources.get(bar, {})
+        fates: dict[str, float] = {}
+        for res, mval in res_map.items():
+            k = _classify_pair(bar, res)
+            fates[k] = fates.get(k, 0.0) + mval
+        if not fates:
+            k = _classify_pair(bar, 'rest')
+            fates[k] = sankey.nodes[bar]
+        # Scale gently to exact bar mass so node mass balance is bit-for-bit closed.
+        tot_f = sum(fates.values())
+        if tot_f > 1e-12:
+            scale = sankey.nodes[bar] / tot_f
+            fates = {k: v * scale for k, v in fates.items() if v * scale > 1e-12}
+        terminal_fate[bar] = fates
+
+    # Annotate carrier process bars and metallurgical sink bars cleanly.
+    if annotate_bars:
+        for bar in list(sankey.names):
+            cur = sankey.names[bar]
+            if _is_process(bar) and bar[1:] in carrier_by_proc:
+                _, sym = carrier_by_proc[bar[1:]]
+                tag = f'{sym} wheel'
+                if tag.lower() not in cur.lower():
+                    sankey.names[bar] = f'{cur} · {tag}'
+            elif bar in carrier_by_outflow and bar in terminal_fate:
+                fates = terminal_fate[bar]
+                ordered_tags = [
+                    MW_SHORT_TAG[k]
+                    for k, _ in sorted(
+                        fates.items(),
+                        key=lambda kv: (MW_OUTCOME_ORDER.get(kv[0], 99), -kv[1]),
+                    )
+                    if k in MW_SHORT_TAG
+                ]
+                if ordered_tags:
+                    short = ', '.join(ordered_tags[:2])
+                    if 'R2 Tramp*' in ordered_tags and 'R2 Tramp*' not in short:
+                        short = f'{ordered_tags[0]}, R2 Tramp*'
+                    if short.lower() not in cur.lower():
+                        sankey.names[bar] = f'{cur} ({short})'
+
+    if not band_by_metal_wheel:
+        return True
+
+    # Exact backward propagation of Metal Wheel fate shares from sinks -> sources.
+    col_map = assign_columns(list(sankey.nodes), sankey.links)
+    out_links_by_node: dict[str, list[tuple[str, float]]] = {}
+    for s, t, v in sankey.links:
+        out_links_by_node.setdefault(s, []).append((t, v))
+
+    bar_fate_share: dict[str, dict[str, float]] = {}
+    for bar, fates in terminal_fate.items():
+        tot = sum(fates.values()) or 1.0
+        bar_fate_share[bar] = {k: v / tot for k, v in fates.items()}
+
+    # Visit nodes in reverse topological order (highest column down to 0).
+    nodes_desc = sorted(sankey.nodes, key=lambda n: -col_map.get(n, 0))
+    link_segments: dict[tuple[str, str], dict[str, float]] = {}
+    for node in nodes_desc:
+        if node in bar_fate_share:
+            continue
+        outgoing = out_links_by_node.get(node, [])
+        if not outgoing:
+            continue
+        agg_fates: dict[str, float] = {}
+        for tgt, val in outgoing:
+            shares = bar_fate_share.get(tgt, {})
+            if not shares:
+                shares = {'pre_smelter_loss': 1.0}
+            seg = {k: val * sh for k, sh in shares.items() if val * sh > 1e-12}
+            link_segments[(node, tgt)] = seg
+            for k, m in seg.items():
+                agg_fates[k] = agg_fates.get(k, 0.0) + m
+        tot_out = sum(agg_fates.values()) or 1.0
+        bar_fate_share[node] = {k: v / tot_out for k, v in agg_fates.items()}
+
+    # Ensure every link has segments (including edges entering sink bars).
+    for s, t, val in sankey.links:
+        if (s, t) not in link_segments:
+            shares = bar_fate_share.get(t, {'pre_smelter_loss': 1.0})
+            link_segments[(s, t)] = {k: val * sh for k, sh in shares.items() if val * sh > 1e-12}
+
+    # Build canonical band order & CVD-safe Metal Wheel colours.
+    present_keys = {k for seg in link_segments.values() for k in seg}
+    ordered_keys = sorted(present_keys, key=lambda k: MW_OUTCOME_ORDER.get(k, 99))
+    sankey.segments = link_segments
+    sankey.band_order = ordered_keys
+    sankey.band_colours = {k: MW_OUTCOME_COLOUR.get(k, NEUTRAL) for k in ordered_keys}
+
+    # Colour terminal sink bars by their dominant Metal Wheel outcome and keep
+    # intermediate/component bars neutral so ribbon colours stay unmistakable.
+    for bar in sankey.nodes:
+        if bar in terminal_fate and terminal_fate[bar]:
+            dominant = max(terminal_fate[bar].items(), key=lambda kv: kv[1])[0]
+            sankey.node_colours[bar] = MW_OUTCOME_COLOUR.get(dominant, NEUTRAL)
+        elif _is_component(bar) or _is_process(bar):
+            sankey.node_colours[bar] = NEUTRAL
+    return True
+
+
 def legend_of(sankey: Sankey, split: str, unit: str) -> list[tuple[str | None, str | None]]:
     """
-    (name, colour) per band, largest first, each with its mass entering the
-    system (the split of everything leaving the first column). A (None, None)
-    entry starts a new legend row: each component gets its own.
+    (name, colour) per band, largest first, each with its rounded entering mass
+    in auto-scaled SI units (`t`, `kt`, `Mt`, etc.). A (None, None) entry
+    starts a new legend row: each component gets its own.
     """
     keys = sankey.band_order
     if not keys:
@@ -1227,7 +1598,7 @@ def legend_of(sankey: Sankey, split: str, unit: str) -> list[tuple[str | None, s
             legend.append((None, None))
         text = part_name(key, split)
         if entering.get(key):
-            text = f'{text}  {entering[key]:,.1f}'
+            text = f'{text}  {_format_mass(entering[key], unit)}'
         legend.append((text, sankey.band_colours[key]))
         previous = key
     return legend
@@ -1267,7 +1638,8 @@ def render(nodes, links, column, title, subtitle, theme: str,
            segment_colours: dict[str, str] | None = None,
            legend: list[tuple[str | None, str | None]] | None = None,
            names: dict[str, str] | None = None,
-           node_colours: dict[str, str] | None = None):
+           node_colours: dict[str, str] | None = None,
+           unit: str = ''):
     """
     Lay out and draw a Sankey. Bar height and ribbon width are mass.
 
@@ -1322,9 +1694,10 @@ def render(nodes, links, column, title, subtitle, theme: str,
         wrapped_name = '\n'.join(textwrap.wrap(raw_name, NAME_WRAP)) or raw_name
         if intervals and node in intervals:
             low, high = intervals[node]
-            full_text = f'{wrapped_name}\n{nodes[node]:,.1f}  [{low:,.1f} – {high:,.1f}]'
+            num_txt = _format_interval(nodes[node], low, high, unit)
         else:
-            full_text = f'{wrapped_name}\n{nodes[node]:,.1f}'
+            num_txt = _format_mass(nodes[node], unit)
+        full_text = f'{wrapped_name}\n{num_txt}'
         node_texts[node] = (wrapped_name, full_text)
 
     # Right margin fits the widest line on the rightmost column (name OR interval).
@@ -1347,6 +1720,10 @@ def render(nodes, links, column, title, subtitle, theme: str,
         width = max(width, cell + 2 * left)
     row_height = 21
     per_row = max(1, int((width - 2 * left) // cell))
+    has_manual_breaks = any(name is None for name, _ in (legend or []))
+    if legend and not has_manual_breaks and len(legend) > per_row:
+        n_rows = (len(legend) + per_row - 1) // per_row
+        per_row = (len(legend) + n_rows - 1) // n_rows
     placed_legend: list[tuple[int, int, str, str]] = []
     row, col = 0, 0
     for name, swatch in (legend or []):
@@ -1499,7 +1876,8 @@ def _draw(sankey: Sankey, title: str, subtitle: str, theme: str, split: str, uni
                   link_intervals=link_intervals, segments=sankey.segments,
                   segment_colours=sankey.band_colours or None,
                   legend=legend_of(sankey, split, unit) or None,
-                  names=sankey.names, node_colours=sankey.node_colours)
+                  names=sankey.names, node_colours=sankey.node_colours,
+                  unit=unit)
 
 
 # =============================================================================
@@ -1532,10 +1910,12 @@ def figure_for(case: str, edges, flows, element: str | None, unit: str, theme: s
                shows: str = '', of_many: int = 1, roles: dict[str, str] | None = None,
                names: dict[str, str] | None = None,
                processes: dict[str, str] | None = None, mode: str = 'process',
-               split: str | None = None, params: Params | None = None):
+               split: str | None = None, params: Params | None = None,
+               case_folder: str | None = None):
     """
     One deterministic Sankey: the whole system (`element` None), banded by
-    `split` (default `figures.sankey_split`), or one resource on its own.
+    `split` (default `figures.sankey_split`, including `'metal_wheel'`), or
+    one resource on its own.
     """
     requested_split = (split or split_mode(params)) if element is None else 'none'
     eff_split = _effective_split(flows, requested_split) if element is None else 'none'
@@ -1548,23 +1928,38 @@ def figure_for(case: str, edges, flows, element: str | None, unit: str, theme: s
     if sankey is None:
         return None
 
+    eff_folder = case_folder or (case if os.path.isdir(str(case)) else None)
+    term_res = _terminal_resources_from_flows(flows, element)
+    mw_active = _apply_metal_wheel_to_sankey(
+        sankey, eff_folder, term_res,
+        roles=roles,
+        band_by_metal_wheel=(eff_split == 'metal_wheel'),
+        annotate_bars=True,
+    )
+    if eff_split == 'metal_wheel' and not mw_active:
+        return None
+
     case_disp = plain_label(case)
     which, reading = _which(shows, of_many), _reading(mode, eff_split)
+    unit_txt = _unit_phrase(unit)
     if element:
         depth = max((layer_holding(frame, element) for frame in flows.values()
                      if frame is not None and len(frame)), default='Layer 3')
         title = (f'{case_disp} — {plain_label(element, "material")} '
                  f'through the recovery system (deterministic)')
-        subtitle = (f'{which}{reading}Single-value mode solve; {depth} rows only. '
-                    f'Mass in {unit} ({sankey.counted}).')
+        subtitle = (f'{which}{reading}Single-value mode solve; {depth} rows only; '
+                    f'{unit_txt} ({sankey.counted}).')
+    elif eff_split == 'metal_wheel':
+        title = f'{case_disp} — UNEP Metal Wheel outcomes (deterministic)'
+        subtitle = (f'{which}{reading}Single-value mode solve; {unit_txt} ({sankey.counted}). '
+                    f'Legend shows rounded total mass per Metal Wheel fate.')
     else:
         title = f'{case_disp} — material flows (deterministic)'
-        legend_note = (f' Legend: mass entering, in {unit}.'
-                       if sankey.segments else '')
+        legend_note = (' Legend: rounded entering mass.' if sankey.segments else '')
         unresolved_note = (' Unresolved mass is shown as (not broken down).'
                            if UNRESOLVED in sankey.band_colours else '')
-        subtitle = (f'{which}{reading}Single-value mode solve. '
-                    f'Mass in {unit} ({sankey.counted}).{legend_note}{unresolved_note}')
+        subtitle = (f'{which}{reading}Single-value mode solve; {unit_txt} '
+                    f'({sankey.counted}).{legend_note}{unresolved_note}')
     return _draw(sankey, title, subtitle, theme, eff_split, unit)
 
 
@@ -1637,26 +2032,37 @@ def _monte_carlo_pieces(run, flow_ids, resource, year, cut: set[str]) -> dict[st
 
 def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
                      theme: str, year, shows: str = '', of_many: int = 1,
-                     mode: str | None = None, params: Params | None = None):
+                     mode: str | None = None, params: Params | None = None,
+                     split: str = 'none'):
     """
     The Sankey from the Monte Carlo: ribbon widths are MEANS (means add, so
-    every bar still balances), each ribbon and bar carries its 95% interval.
-    One year out of the run, and not banded by alloy -- a band per alloy per
-    halo would be unreadable; the deterministic total.png has the alloys.
+    every bar still balances), each bar carries its rounded 95% interval in
+    auto-scaled units (`t`, `kt`, `Mt`).
 
-    With processes as bars every ribbon is one flow (or one component of it),
-    so its draws are exact: nothing inferred, nothing omitted.
+    - `split='none'` (default): draws Monte Carlo uncertainty halos (`P2.5` core,
+      `P97.5` translucent envelope) and Metal Wheel carrier/outcome labels on
+      smelter bars and metallurgical outputs.
+    - `split='metal_wheel'`: bands every ribbon across the entire network by
+      its final UNEP Metal Wheel outcome (`R1 Carrier`, `R2 Alloy / Tramp`,
+      `R3 Byproduct`, `R4 Slag / dross`, `Sorting loss`, `Handed off`).
     """
     from src.rest import flow_roles
     case_folder = getattr(run, 'case', '') or ''
     roles = flow_roles(case_folder) if case_folder else None
     mode = mode or node_mode(params)
+    eff_split = 'metal_wheel' if (split == 'metal_wheel' and element is None) else 'none'
     flow_ids = list(dict.fromkeys(list(tcs['Input_FlowID']) + list(tcs['Output_FlowID'])))
     which = _which(shows, of_many)
     what = plain_label(element, 'material') if element else 'all materials'
-    title = f'{plain_label(case)} — {what} through the recovery system, {year}'
-    halo = ('Inner band width shows the 95% lower bound (P2.5) and outer band the '
-            '95% upper bound (P97.5); expected mass and [P2.5 – P97.5] beside each bar.')
+    unit_txt = _unit_phrase(unit)
+    if eff_split == 'metal_wheel':
+        title = f'{plain_label(case)} — UNEP Metal Wheel flow outcomes, {year}'
+        halo = 'Expected mass and [P2.5–P97.5] beside each bar; legend gives rounded fate totals.'
+    else:
+        title = f'{plain_label(case)} — {what} through the recovery system, {year}'
+        halo = ('Inner band width shows the 95% lower bound (P2.5) and outer band the '
+                '95% upper bound (P97.5); expected mass and [P2.5–P97.5] beside each bar.')
+    term_res = _terminal_resources_from_run(run, year, element)
 
     if mode == 'process':
         keys = run.keys
@@ -1675,22 +2081,35 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
                           stage=stage, by_component=split_up)
         if sankey is not None:
             _colour(sankey, 'none')
+            mw_active = _apply_metal_wheel_to_sankey(
+                sankey, case_folder, term_res,
+                tcs=tcs, roles=roles,
+                band_by_metal_wheel=(eff_split == 'metal_wheel'),
+                annotate_bars=True,
+            )
+            if eff_split == 'metal_wheel' and not mw_active:
+                return None
             intervals = {bar: tuple(float(x) for x in np.percentile(arr, [2.5, 97.5]))
                          for bar, arr in sankey.node_draws.items()}
-            link_intervals = {pair: tuple(float(x) for x in np.percentile(arr, [2.5, 97.5]))
-                              for pair, arr in sankey.link_draws.items()}
-            subtitle = (f'{which}{_reading("process", "none")}Monte Carlo '
-                        f'({run.values.shape[1]:,} model runs; mass in {unit}, '
+            link_intervals = (
+                None if eff_split == 'metal_wheel'
+                else {pair: tuple(float(x) for x in np.percentile(arr, [2.5, 97.5]))
+                      for pair, arr in sankey.link_draws.items()}
+            )
+            subtitle = (f'{which}{_reading("process", eff_split)}Monte Carlo '
+                        f'({run.values.shape[1]:,} runs; {unit_txt}, '
                         f'{sankey.counted}). {halo}')
-            return _draw(sankey, title, subtitle, theme, 'none', unit,
+            return _draw(sankey, title, subtitle, theme, eff_split, unit,
                          intervals=intervals, link_intervals=link_intervals)
 
     return _flow_figure_for_draws(run, tcs, element, unit, theme, year, roles,
-                                  title, which, halo, case_folder)
+                                  title, which, halo, case_folder,
+                                  split=eff_split, term_res=term_res)
 
 
 def _flow_figure_for_draws(run, tcs, element, unit, theme, year, roles, title,
-                           which, halo, case_folder):
+                           which, halo, case_folder,
+                           split: str = 'none', term_res: dict | None = None):
     """
     The Monte Carlo Sankey with flows as bars (`sankey_nodes = 'flow'`).
 
@@ -1767,11 +2186,21 @@ def _flow_figure_for_draws(run, tcs, element, unit, theme, year, roles, title,
     sankey = Sankey(nodes=nodes, links=links, names=flow_names(nodes, case_folder),
                     roles=dict(roles or {}),
                     counted=f'{len(nodes)} flows, {len(links)} transfers')
+    mw_active = _apply_metal_wheel_to_sankey(
+        sankey, case_folder, term_res or {},
+        tcs=tcs, roles=roles,
+        band_by_metal_wheel=(split == 'metal_wheel'),
+        annotate_bars=True,
+    )
+    if split == 'metal_wheel' and not mw_active:
+        return None
     note = f' {len(open_)} transfer(s) omitted.' if open_ else ''
-    subtitle = (f'{which}Bars are flows. Monte Carlo ({run.values.shape[1]:,} model runs; '
-                f'mass in {unit}, {sankey.counted}). {halo}{note}')
-    return _draw(sankey, title, subtitle, theme, 'none', unit,
-                 intervals=intervals, link_intervals=link_intervals)
+    unit_txt = _unit_phrase(unit)
+    subtitle = (f'{which}{_reading("flow", split)}Monte Carlo ({run.values.shape[1]:,} runs; '
+                f'{unit_txt}, {sankey.counted}). {halo}{note}')
+    return _draw(sankey, title, subtitle, theme, split, unit,
+                 intervals=intervals,
+                 link_intervals=None if split == 'metal_wheel' else link_intervals)
 
 
 # =============================================================================
@@ -1820,6 +2249,8 @@ def draw(folder: str | None = None, params: Params | None = None,
     jobs = [(resource or 'total', resource, None) for resource in resources]
     jobs += [(f'total_by_{level}', None, level) for level in detail_levels(params)
              if level != split]
+    if getattr(params.figures, 'metal_wheel', True) and split != 'metal_wheel':
+        jobs.append(('metal_wheel_sankey', None, 'metal_wheel'))
 
     import matplotlib.pyplot as plt
     written = []
@@ -1827,7 +2258,8 @@ def draw(folder: str | None = None, params: Params | None = None,
         figure = figure_for(case, edges, flows, resource, unit, params.figures.theme,
                             shows=shows, of_many=of_many, roles=roles, names=names,
                             processes=processes, mode=mode,
-                            split=level or split, params=params)
+                            split=level or split, params=params,
+                            case_folder=folder)
         if figure is None:
             continue
         for path in write(figure, target, stem, params.figures.enabled(),

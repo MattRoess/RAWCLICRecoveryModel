@@ -1,192 +1,192 @@
-carrier_system,carrier_resource,element,wheel_ring,default_tc_type,fate_phase,tramp_risk,separable_byproduct,source,notes
-Fe_steel,steel,Fe,1_carrier,recovery,carrier_metal,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Base carrier metal in EAF and BOF steelmaking
-Fe_steel,steel,Cr,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Alloying metal retained in steel alloy (partial oxidation to slag in BOF/EAF)
-Fe_steel,steel,Mn,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Alloying metal partially retained in steel and partially oxidised to slag
-Fe_steel,steel,Mo,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Noble alloying metal retained efficiently in molten steel
-Fe_steel,steel,Ni,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Noble alloying metal retained efficiently in molten steel
-Fe_steel,steel,Co,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Retained in molten steel alloy
-Fe_steel,steel,W,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Refractory alloying metal largely retained in steel
-Fe_steel,steel,V,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Alloying metal partially retained in steel and partially oxidised to slag
-Fe_steel,steel,Nb,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Micro-alloying metal partially retained in steel and partially oxidised to slag
-Fe_steel,steel,C,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Steel alloying carbon (excess decarburised to CO/CO2)
-Fe_steel,steel,Cu,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: more noble than Fe and cannot be refined out (hot shortness / downcycling)
-Fe_steel,steel,Sn,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: dissolves into steel and causes embrittlement
-Fe_steel,steel,Sb,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: dissolves largely into molten steel
-Fe_steel,steel,As,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: dissolves into molten steel
-Fe_steel,steel,Bi,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: partitions between metal and flue dust
-Fe_steel,steel,Au,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves irreversibly into molten steel (functional loss of precious metal)
-Fe_steel,steel,Ag,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves into molten steel or volatilises (functional loss of precious metal)
-Fe_steel,steel,Pd,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves irreversibly into molten steel (functional loss of PGM)
-Fe_steel,steel,Pt,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves irreversibly into molten steel (functional loss of PGM)
-Fe_steel,steel,Zn,3_byproduct_dust_slag,recovery,flue_dust_waelz,low,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Volatilises to EAF flue dust; separately recoverable via Waelz kiln
-Fe_steel,steel,Pb,3_byproduct_dust_slag,recovery,flue_dust_waelz,low,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Volatilises to EAF flue dust; recoverable via dust treatment or lost if landfilled
-Fe_steel,steel,Cd,3_byproduct_dust_slag,recovery,flue_dust_waelz,low,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Volatilises to EAF flue dust
-Fe_steel,steel,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Strongly oxidised into EAF/BOF slag; thermodynamically lost as metal
-Fe_steel,steel,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised largely to silicate slag during steelmaking
-Fe_steel,steel,Mg,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to slag and off-gas; lost as metal
-Fe_steel,steel,Ti,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to slag; lost as metal
-Fe_steel,steel,Ta,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Oxidised to slag; lost as metal
-Fe_steel,steel,Li,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Oxidised to slag/dust; lost as metal
-Fe_steel,steel,Na,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag/dust; lost as metal
-Fe_steel,steel,B,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag during steelmaking
-Fe_steel,steel,P,4_lost_slag_gas,loss,slag_oxidised,low,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dephosphorised to slag (detrimental impurity if retained)
-Fe_steel,steel,Ga,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Not separately recovered in steelmaking
-Fe_steel,steel,Ge,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Not separately recovered in steelmaking
-Fe_steel,steel,In,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Not separately recovered in steelmaking
-Fe_steel,steel,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Fe_steel,steel,Pr,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Fe_steel,steel,Dy,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Fe_steel,steel,Tb,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Fe_steel,steel,La,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Fe_steel,steel,Ce,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Fe_steel,steel,Sm,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Fe_steel,steel,Gd,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Cu_smelting,copper,Cu,1_carrier,recovery,carrier_metal,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Base carrier metal in secondary copper smelting and electrorefining
-Cu_smelting,copper,Au,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Collects in blister Cu and separately recovered from anode slimes
-Cu_smelting,copper,Ag,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Collects in blister Cu and separately recovered from anode slimes
-Cu_smelting,copper,Pd,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Collects in blister Cu and separately recovered from anode slimes
-Cu_smelting,copper,Pt,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Collects in blister Cu and separately recovered from anode slimes
-Cu_smelting,copper,Rh,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Collects in blister Cu and separately recovered from anode slimes
-Cu_smelting,copper,Ni,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves into blister Cu; separately recovered as NiSO4 from bleed electrolyte
-Cu_smelting,copper,Se,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from Cu electrorefining anode slimes
-Cu_smelting,copper,Te,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from Cu electrorefining anode slimes
-Cu_smelting,copper,Sn,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Separately recoverable via converter slag / Pb-Sn refining in integrated smelters
-Cu_smelting,copper,Pb,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Separately recoverable via flue dust / Pb circuit in integrated smelters
-Cu_smelting,copper,Zn,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Volatilises to smelter dust / slag fuming; separately recoverable in integrated smelters
-Cu_smelting,copper,In,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Partitions to Pb-Sn-Zn dusts/slags; separately recoverable in integrated smelters
-Cu_smelting,copper,Sb,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Recoverable from anode slimes / Pb-Sb circuit in integrated smelters
-Cu_smelting,copper,Bi,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Recoverable from anode slimes / Pb circuit in integrated smelters
-Cu_smelting,copper,Co,3_byproduct_dust_slag,recovery,dust_fume_byproduct,none,True,UNEP (2013) Metal Wheel,Partially recoverable from Cu-Co slag cleaning in integrated smelters
-Cu_smelting,copper,Cd,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,UNEP (2013) Metal Wheel,Volatilises to smelter flue dust
-Cu_smelting,copper,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to iron-silicate Fayalite slag; not recovered as metal
-Cu_smelting,copper,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised quantitatively to smelter slag; lost as metal
-Cu_smelting,copper,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Forms silicate slag; lost as metal
-Cu_smelting,copper,Mg,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised quantitatively to smelter slag; lost as metal
-Cu_smelting,copper,Cr,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to smelter slag; lost as metal
-Cu_smelting,copper,Mn,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to smelter slag; lost as metal
-Cu_smelting,copper,Ti,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised quantitatively to smelter slag; lost as metal
-Cu_smelting,copper,V,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
-Cu_smelting,copper,Nb,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
-Cu_smelting,copper,W,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
-Cu_smelting,copper,Mo,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Reports mainly to smelter slag; lost as metal
-Cu_smelting,copper,Ta,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Oxidised quantitatively to smelter slag; lost as metal
-Cu_smelting,copper,Li,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
-Cu_smelting,copper,Na,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
-Cu_smelting,copper,B,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
-Cu_smelting,copper,P,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
-Cu_smelting,copper,Ga,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Reports to slag/dust; generally not recovered in Cu smelting
-Cu_smelting,copper,Ge,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Reports to slag/dust; generally not recovered unless coupled to Zn/Pb circuit
-Cu_smelting,copper,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Cu_smelting,copper,Pr,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Cu_smelting,copper,Dy,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Cu_smelting,copper,Tb,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
-Cu_smelting,copper,La,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Rare earth oxidises quantitatively to slag; permanently lost
-Cu_smelting,copper,Ce,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Rare earth oxidises quantitatively to slag; permanently lost
-Cu_smelting,copper,Sm,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Rare earth oxidises quantitatively to slag; permanently lost
-Cu_smelting,copper,Gd,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Rare earth oxidises quantitatively to slag; permanently lost
-Al_remelting,aluminium,Al,1_carrier,recovery,carrier_metal,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Base carrier metal in secondary aluminium remelting and refining
-Al_remelting,aluminium,Si,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Primary cast Al alloying element retained in secondary Al alloy
-Al_remelting,aluminium,Mg,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Al alloying element retained in alloy (excess removable via chlorination/demagging)
-Al_remelting,aluminium,Mn,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Al alloying element retained in secondary Al alloy
-Al_remelting,aluminium,Cr,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Al alloying element retained in secondary Al alloy
-Al_remelting,aluminium,Ti,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Grain refiner retained in molten Al alloy
-Al_remelting,aluminium,V,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Retained in molten Al alloy
-Al_remelting,aluminium,B,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Grain refiner retained in molten Al alloy
-Al_remelting,aluminium,Fe,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Critical tramp element in Al: thermodynamically unremovable and drives downcycling to cast alloys
-Al_remelting,aluminium,Cu,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp/alloying element: unremovable from molten Al (drives downcycling when entering wrought streams)
-Al_remelting,aluminium,Zn,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Retained in secondary Al alloy (removable only via vacuum distillation)
-Al_remelting,aluminium,Ni,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp element: dissolves irreversibly into molten Al
-Al_remelting,aluminium,Sn,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp element: dissolves irreversibly into molten Al
-Al_remelting,aluminium,Pb,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp element: remains in molten Al phase
-Al_remelting,aluminium,Bi,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp element: remains in molten Al phase
-Al_remelting,aluminium,Ga,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Dissolves into molten Al; cannot be separated
-Al_remelting,aluminium,Ag,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Dissolves irreversibly into molten Al (functional loss of precious metal)
-Al_remelting,aluminium,Au,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Dissolves irreversibly into molten Al (functional loss of precious metal)
-Al_remelting,aluminium,Li,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,More reactive than Al; oxidises into salt slag / dross
-Al_remelting,aluminium,Na,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Oxidises into salt slag / dross
-Al_remelting,aluminium,P,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Reports to dross/salt slag
-Al_remelting,aluminium,C,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel,Reports to dross/off-gas
-Al_remelting,aluminium,Nd,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Rare earth oxidises into dross/salt slag; lost as metal
-Al_remelting,aluminium,Pr,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Rare earth oxidises into dross/salt slag; lost as metal
-Al_remelting,aluminium,Dy,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Rare earth oxidises into dross/salt slag; lost as metal
-Al_remelting,aluminium,Tb,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Rare earth oxidises into dross/salt slag; lost as metal
-Zn_smelting,zinc,Zn,1_carrier,recovery,carrier_metal,none,False,UNEP (2013) Metal Wheel,Base carrier metal in zinc smelting and electrowinning
-Zn_smelting,zinc,In,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel,Key hitchhiker metal separately recovered from Zn leach residues
-Zn_smelting,zinc,Ge,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel,Separately recovered from Zn leach residues
-Zn_smelting,zinc,Ga,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel,Separately recovered from Zn leach residues
-Zn_smelting,zinc,Cd,3_byproduct_dust_slag,recovery,hydromet_leachate,low,True,UNEP (2013) Metal Wheel,Separately recovered during Zn electrolyte purification
-Zn_smelting,zinc,Pb,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel,Separately recovered via Pb-Ag leach residue
-Zn_smelting,zinc,Ag,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel,Separately recovered via Pb-Ag leach residue
-Zn_smelting,zinc,Cu,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel,Separately recovered from Zn purification cementation cake
-Zn_smelting,zinc,Co,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel,Separately recovered from Zn purification cake
-Zn_smelting,zinc,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Precipitated as jarosite/goethite or slag; lost as metal
-Zn_smelting,zinc,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Reports to residue/slag; lost as metal
-Zn_smelting,zinc,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Reports to residue/slag; lost as metal
-Zn_smelting,zinc,Mg,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Reports to bleed/residue; lost as metal
-Zn_smelting,zinc,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Not recovered in Zn circuit; lost to residue
-Pb_smelting,lead,Pb,1_carrier,recovery,carrier_metal,none,False,UNEP (2013) Metal Wheel,Base carrier metal in secondary lead smelting and refining
-Pb_smelting,lead,Ag,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered via Parkes desilvering / Betts electrorefining
-Pb_smelting,lead,Au,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered via Parkes / anode slimes
-Pb_smelting,lead,Sb,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Recovered as antimonial lead or separately refined
-Pb_smelting,lead,Bi,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered via Kroll-Betterton debismuthising
-Pb_smelting,lead,Sn,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered via Harris refining / solder alloy
-Pb_smelting,lead,Cu,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered via copper drossing
-Pb_smelting,lead,In,3_byproduct_dust_slag,recovery,dust_fume_byproduct,none,True,UNEP (2013) Metal Wheel,Separately recoverable from Pb-Sn-In refining residues
-Pb_smelting,lead,Zn,3_byproduct_dust_slag,recovery,dust_fume_byproduct,none,True,UNEP (2013) Metal Wheel,Separately recoverable via slag fuming
-Pb_smelting,lead,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
-Pb_smelting,lead,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
-Pb_smelting,lead,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Forms silicate slag; lost as metal
-Pb_smelting,lead,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
-Ni_Co_smelting,nickel,Ni,1_carrier,recovery,carrier_metal,none,False,UNEP (2013) Metal Wheel,Base carrier metal in Ni/Co smelting and hydrometallurgical refining
-Ni_Co_smelting,nickel,Co,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Co-product separately recovered via solvent extraction / electrowinning
-Ni_Co_smelting,nickel,Cu,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from Cu-Ni matte separation
-Ni_Co_smelting,nickel,Au,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
-Ni_Co_smelting,nickel,Ag,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
-Ni_Co_smelting,nickel,Pd,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
-Ni_Co_smelting,nickel,Pt,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
-Ni_Co_smelting,nickel,Rh,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
-Ni_Co_smelting,nickel,Fe,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel,Retained in ferronickel route or oxidised to slag in matte route
-Ni_Co_smelting,nickel,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
-Ni_Co_smelting,nickel,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Forms silicate slag; lost as metal
-Ni_Co_smelting,nickel,Mg,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
-Ni_Co_smelting,nickel,Li,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag unless coupled to slag leaching; lost in pure matte smelting
-Ni_Co_smelting,nickel,Mn,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised largely to smelter slag
-Ni_Co_smelting,nickel,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
-REE_magnet,rare_earth,Nd,1_carrier,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target rare-earth element recovered via dedicated magnet recycling
-REE_magnet,rare_earth,Pr,1_carrier,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target rare-earth element recovered via dedicated magnet recycling
-REE_magnet,rare_earth,Dy,1_carrier,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target heavy rare-earth element recovered via dedicated magnet recycling
-REE_magnet,rare_earth,Tb,1_carrier,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target heavy rare-earth element recovered via dedicated magnet recycling
-REE_magnet,rare_earth,Sm,1_carrier,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target rare-earth element recovered via dedicated magnet recycling
-REE_magnet,rare_earth,Gd,1_carrier,recovery,hydromet_leachate,none,True,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target rare-earth element recovered via dedicated magnet recycling
-REE_magnet,rare_earth,Fe,2_dissolve_alloy,retention,alloy_solution,none,False,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Retained in short-loop sintered magnet recycling; precipitated as residue in hydromet
-REE_magnet,rare_earth,B,2_dissolve_alloy,retention,alloy_solution,none,False,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Retained in short-loop sintered magnet recycling; lost in hydromet
-REE_magnet,rare_earth,Co,2_dissolve_alloy,retention,alloy_solution,none,False,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Retained in short-loop magnet recycling
-Battery_hydromet,cell,Li,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered as Li2CO3/LiOH via selective battery hydrometallurgy
-Battery_hydromet,cell,Co,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered as CoSO4 via battery hydrometallurgy
-Battery_hydromet,cell,Ni,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered as NiSO4 via battery hydrometallurgy
-Battery_hydromet,cell,Mn,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered as MnSO4 via battery hydrometallurgy
-Battery_hydromet,cell,Cu,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered from current-collector fraction or cementation
-Battery_hydromet,cell,Al,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Recovered mechanically from foil fraction or precipitated as Al(OH)3
-Battery_hydromet,cell,P,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Recoverable in dedicated LFP leaching or direct cathode regeneration
-Battery_hydromet,cell,C,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Recoverable as anode graphite via froth flotation / direct regeneration
-Battery_hydromet,cell,Na,2_dissolve_refinable,recovery,hydromet_leachate,none,True,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Recoverable in sodium-ion cathode direct/hydromet circuits
-Battery_hydromet,cell,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Precipitated as iron hydroxide residue in standard hydrometallurgy (recovered in direct LFP regeneration)
-Sn_smelting,tin,Sn,1_carrier,recovery,carrier_metal,none,False,UNEP (2013) Metal Wheel,Base carrier metal in secondary tin smelting and refining
-Sn_smelting,tin,Pb,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered via vacuum distillation / solder refining
-Sn_smelting,tin,Ag,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from tin electrorefining anode slimes
-Sn_smelting,tin,Bi,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from tin refining residues
-Sn_smelting,tin,Sb,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,UNEP (2013) Metal Wheel,Separately recovered from tin refining residues
-Sn_smelting,tin,In,3_byproduct_dust_slag,recovery,dust_fume_byproduct,none,True,UNEP (2013) Metal Wheel,Separately recoverable from Sn-In refining dross and fumes
-Sn_smelting,tin,Cu,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,low,True,UNEP (2013) Metal Wheel,Removed as Cu-Sn dross and routed to copper circuit
-Sn_smelting,tin,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Reports to hardhead / slag; lost as metal
-Sn_smelting,tin,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
-Sn_smelting,tin,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
-Mg_remelting,magnesium,Mg,1_carrier,recovery,carrier_metal,none,False,UNEP (2013) Metal Wheel,Base carrier metal in secondary magnesium remelting
-Mg_remelting,magnesium,Al,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel,Standard Mg alloying metal (AZ/AM series) retained in secondary Mg alloy
-Mg_remelting,magnesium,Zn,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel,Standard Mg alloying metal (AZ series) retained in secondary Mg alloy
-Mg_remelting,magnesium,Mn,2_dissolve_alloy,retention,alloy_solution,none,False,UNEP (2013) Metal Wheel,Standard Mg alloying metal retained in secondary Mg alloy
-Mg_remelting,magnesium,Fe,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel,Severe corrosion-promoting tramp element in secondary Mg alloys
-Mg_remelting,magnesium,Cu,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel,Severe corrosion-promoting tramp element in secondary Mg alloys
-Mg_remelting,magnesium,Ni,2_dissolve_alloy,retention,alloy_solution,high,False,UNEP (2013) Metal Wheel,Severe corrosion-promoting tramp element in secondary Mg alloys
-Mg_remelting,magnesium,Si,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel,Reports largely to flux/dross unless intentionally alloyed (AS series)
-Mg_remelting,magnesium,Li,4_lost_slag_gas,loss,dross_skim,none,False,UNEP (2013) Metal Wheel,Oxidises to flux/dross during standard remelting
+carrier_system,carrier_resource,element,wheel_ring,default_tc_type,fate_phase,tramp_risk,separable_byproduct,typical_recovery_min,typical_recovery_mode,typical_recovery_max,source,notes
+Fe_steel,steel,Fe,1_carrier,recovery,carrier_metal,none,False,0.90,0.94,0.97,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Base carrier metal in EAF and BOF steelmaking
+Fe_steel,steel,Cr,2_dissolve_alloy,retention,alloy_solution,none,False,0.65,0.80,0.90,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Alloying metal retained in steel alloy (partial oxidation to slag in BOF/EAF)
+Fe_steel,steel,Mn,2_dissolve_alloy,retention,alloy_solution,none,False,0.35,0.55,0.75,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Alloying metal partially retained in steel and partially oxidised to slag
+Fe_steel,steel,Mo,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Noble alloying metal retained efficiently in molten steel
+Fe_steel,steel,Ni,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Noble alloying metal retained efficiently in molten steel
+Fe_steel,steel,Co,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Retained in molten steel alloy
+Fe_steel,steel,W,2_dissolve_alloy,retention,alloy_solution,none,False,0.75,0.85,0.93,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Refractory alloying metal largely retained in steel
+Fe_steel,steel,V,2_dissolve_alloy,retention,alloy_solution,none,False,0.40,0.60,0.80,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Alloying metal partially retained in steel and partially oxidised to slag
+Fe_steel,steel,Nb,2_dissolve_alloy,retention,alloy_solution,none,False,0.40,0.60,0.80,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Micro-alloying metal partially retained in steel and partially oxidised to slag
+Fe_steel,steel,C,2_dissolve_alloy,retention,alloy_solution,none,False,0.20,0.45,0.70,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Steel alloying carbon (excess decarburised to CO/CO2)
+Fe_steel,steel,Cu,2_dissolve_alloy,retention,alloy_solution,high,False,0.88,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: more noble than Fe and cannot be refined out (hot shortness / downcycling)
+Fe_steel,steel,Sn,2_dissolve_alloy,retention,alloy_solution,high,False,0.88,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: dissolves into steel and causes embrittlement
+Fe_steel,steel,Sb,2_dissolve_alloy,retention,alloy_solution,high,False,0.75,0.85,0.95,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: dissolves largely into molten steel
+Fe_steel,steel,As,2_dissolve_alloy,retention,alloy_solution,high,False,0.75,0.85,0.95,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: dissolves into molten steel
+Fe_steel,steel,Bi,2_dissolve_alloy,retention,alloy_solution,high,False,0.35,0.50,0.65,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Tramp element: partitions between metal and flue dust
+Fe_steel,steel,Au,2_dissolve_alloy,retention,alloy_solution,high,False,0.88,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves irreversibly into molten steel (functional loss of precious metal)
+Fe_steel,steel,Ag,2_dissolve_alloy,retention,alloy_solution,high,False,0.60,0.75,0.90,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves into molten steel or volatilises (functional loss of precious metal)
+Fe_steel,steel,Pd,2_dissolve_alloy,retention,alloy_solution,high,False,0.88,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves irreversibly into molten steel (functional loss of PGM)
+Fe_steel,steel,Pt,2_dissolve_alloy,retention,alloy_solution,high,False,0.88,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves irreversibly into molten steel (functional loss of PGM)
+Fe_steel,steel,Zn,3_byproduct_dust_slag,recovery,flue_dust_waelz,low,True,0.70,0.82,0.92,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Volatilises to EAF flue dust; separately recoverable via Waelz kiln
+Fe_steel,steel,Pb,3_byproduct_dust_slag,recovery,flue_dust_waelz,low,True,0.60,0.75,0.88,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Volatilises to EAF flue dust; recoverable via dust treatment or lost if landfilled
+Fe_steel,steel,Cd,3_byproduct_dust_slag,recovery,flue_dust_waelz,low,True,0.65,0.80,0.90,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Volatilises to EAF flue dust
+Fe_steel,steel,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Strongly oxidised into EAF/BOF slag; thermodynamically lost as metal
+Fe_steel,steel,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised largely to silicate slag during steelmaking
+Fe_steel,steel,Mg,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to slag and off-gas; lost as metal
+Fe_steel,steel,Ti,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to slag; lost as metal
+Fe_steel,steel,Ta,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Oxidised to slag; lost as metal
+Fe_steel,steel,Li,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Oxidised to slag/dust; lost as metal
+Fe_steel,steel,Na,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag/dust; lost as metal
+Fe_steel,steel,B,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag during steelmaking
+Fe_steel,steel,P,4_lost_slag_gas,loss,slag_oxidised,low,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dephosphorised to slag (detrimental impurity if retained)
+Fe_steel,steel,Ga,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Not separately recovered in steelmaking
+Fe_steel,steel,Ge,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Not separately recovered in steelmaking
+Fe_steel,steel,In,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Not separately recovered in steelmaking
+Fe_steel,steel,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Fe_steel,steel,Pr,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Fe_steel,steel,Dy,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Fe_steel,steel,Tb,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Fe_steel,steel,La,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Fe_steel,steel,Ce,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Fe_steel,steel,Sm,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Fe_steel,steel,Gd,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Cu_smelting,copper,Cu,1_carrier,recovery,carrier_metal,none,False,0.93,0.96,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Base carrier metal in secondary copper smelting and electrorefining
+Cu_smelting,copper,Au,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.90,0.95,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Collects in blister Cu and separately recovered from anode slimes
+Cu_smelting,copper,Ag,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.90,0.95,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Collects in blister Cu and separately recovered from anode slimes
+Cu_smelting,copper,Pd,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.90,0.95,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Collects in blister Cu and separately recovered from anode slimes
+Cu_smelting,copper,Pt,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.90,0.95,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Collects in blister Cu and separately recovered from anode slimes
+Cu_smelting,copper,Rh,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.75,0.85,0.93,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Collects in blister Cu and separately recovered from anode slimes
+Cu_smelting,copper,Ni,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.75,0.85,0.93,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Dissolves into blister Cu; separately recovered as NiSO4 from bleed electrolyte
+Cu_smelting,copper,Se,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.65,0.80,0.90,UNEP (2013) Metal Wheel,Separately recovered from Cu electrorefining anode slimes
+Cu_smelting,copper,Te,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.65,0.80,0.90,UNEP (2013) Metal Wheel,Separately recovered from Cu electrorefining anode slimes
+Cu_smelting,copper,Sn,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,0.65,0.78,0.88,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Separately recoverable via converter slag / Pb-Sn refining in integrated smelters
+Cu_smelting,copper,Pb,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,0.70,0.82,0.92,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Separately recoverable via flue dust / Pb circuit in integrated smelters
+Cu_smelting,copper,Zn,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,0.55,0.70,0.85,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Volatilises to smelter dust / slag fuming; separately recoverable in integrated smelters
+Cu_smelting,copper,In,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,0.50,0.65,0.80,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Partitions to Pb-Sn-Zn dusts/slags; separately recoverable in integrated smelters
+Cu_smelting,copper,Sb,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,0.60,0.75,0.85,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Recoverable from anode slimes / Pb-Sb circuit in integrated smelters
+Cu_smelting,copper,Bi,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,0.60,0.75,0.85,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Recoverable from anode slimes / Pb circuit in integrated smelters
+Cu_smelting,copper,Co,3_byproduct_dust_slag,recovery,dust_fume_byproduct,none,True,0.40,0.55,0.70,UNEP (2013) Metal Wheel,Partially recoverable from Cu-Co slag cleaning in integrated smelters
+Cu_smelting,copper,Cd,3_byproduct_dust_slag,recovery,dust_fume_byproduct,low,True,0.55,0.70,0.82,UNEP (2013) Metal Wheel,Volatilises to smelter flue dust
+Cu_smelting,copper,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to iron-silicate Fayalite slag; not recovered as metal
+Cu_smelting,copper,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised quantitatively to smelter slag; lost as metal
+Cu_smelting,copper,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Forms silicate slag; lost as metal
+Cu_smelting,copper,Mg,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised quantitatively to smelter slag; lost as metal
+Cu_smelting,copper,Cr,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to smelter slag; lost as metal
+Cu_smelting,copper,Mn,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised to smelter slag; lost as metal
+Cu_smelting,copper,Ti,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2011) ES&T 45:4929,Oxidised quantitatively to smelter slag; lost as metal
+Cu_smelting,copper,V,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
+Cu_smelting,copper,Nb,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
+Cu_smelting,copper,W,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
+Cu_smelting,copper,Mo,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports mainly to smelter slag; lost as metal
+Cu_smelting,copper,Ta,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Oxidised quantitatively to smelter slag; lost as metal
+Cu_smelting,copper,Li,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
+Cu_smelting,copper,Na,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
+Cu_smelting,copper,B,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
+Cu_smelting,copper,P,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
+Cu_smelting,copper,Ga,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports to slag/dust; generally not recovered in Cu smelting
+Cu_smelting,copper,Ge,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports to slag/dust; generally not recovered unless coupled to Zn/Pb circuit
+Cu_smelting,copper,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Cu_smelting,copper,Pr,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Cu_smelting,copper,Dy,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Cu_smelting,copper,Tb,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Rare earth oxidises quantitatively to slag; permanently lost
+Cu_smelting,copper,La,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Rare earth oxidises quantitatively to slag; permanently lost
+Cu_smelting,copper,Ce,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Rare earth oxidises quantitatively to slag; permanently lost
+Cu_smelting,copper,Sm,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Rare earth oxidises quantitatively to slag; permanently lost
+Cu_smelting,copper,Gd,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Rare earth oxidises quantitatively to slag; permanently lost
+Al_remelting,aluminium,Al,1_carrier,recovery,carrier_metal,none,False,0.88,0.93,0.96,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Base carrier metal in secondary aluminium remelting and refining
+Al_remelting,aluminium,Si,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Primary cast Al alloying element retained in secondary Al alloy
+Al_remelting,aluminium,Mg,2_dissolve_alloy,retention,alloy_solution,none,False,0.60,0.78,0.90,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Al alloying element retained in alloy (excess removable via chlorination/demagging)
+Al_remelting,aluminium,Mn,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Al alloying element retained in secondary Al alloy
+Al_remelting,aluminium,Cr,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Al alloying element retained in secondary Al alloy
+Al_remelting,aluminium,Ti,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Grain refiner retained in molten Al alloy
+Al_remelting,aluminium,V,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Retained in molten Al alloy
+Al_remelting,aluminium,B,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Grain refiner retained in molten Al alloy
+Al_remelting,aluminium,Fe,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Critical tramp element in Al: thermodynamically unremovable and drives downcycling to cast alloys
+Al_remelting,aluminium,Cu,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp/alloying element: unremovable from molten Al (drives downcycling when entering wrought streams)
+Al_remelting,aluminium,Zn,2_dissolve_alloy,retention,alloy_solution,high,False,0.82,0.90,0.96,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Retained in secondary Al alloy (removable only via vacuum distillation)
+Al_remelting,aluminium,Ni,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp element: dissolves irreversibly into molten Al
+Al_remelting,aluminium,Sn,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp element: dissolves irreversibly into molten Al
+Al_remelting,aluminium,Pb,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp element: remains in molten Al phase
+Al_remelting,aluminium,Bi,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Tramp element: remains in molten Al phase
+Al_remelting,aluminium,Ga,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Dissolves into molten Al; cannot be separated
+Al_remelting,aluminium,Ag,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Dissolves irreversibly into molten Al (functional loss of precious metal)
+Al_remelting,aluminium,Au,2_dissolve_alloy,retention,alloy_solution,high,False,0.90,0.95,0.99,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Dissolves irreversibly into molten Al (functional loss of precious metal)
+Al_remelting,aluminium,Li,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,More reactive than Al; oxidises into salt slag / dross
+Al_remelting,aluminium,Na,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Oxidises into salt slag / dross
+Al_remelting,aluminium,P,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Reports to dross/salt slag
+Al_remelting,aluminium,C,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports to dross/off-gas
+Al_remelting,aluminium,Nd,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Rare earth oxidises into dross/salt slag; lost as metal
+Al_remelting,aluminium,Pr,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Rare earth oxidises into dross/salt slag; lost as metal
+Al_remelting,aluminium,Dy,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Rare earth oxidises into dross/salt slag; lost as metal
+Al_remelting,aluminium,Tb,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel; Nakajima et al. (2010) ES&T 44:5594,Rare earth oxidises into dross/salt slag; lost as metal
+Zn_smelting,zinc,Zn,1_carrier,recovery,carrier_metal,none,False,0.90,0.94,0.97,UNEP (2013) Metal Wheel,Base carrier metal in zinc smelting and electrowinning
+Zn_smelting,zinc,In,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,0.55,0.72,0.85,UNEP (2013) Metal Wheel,Key hitchhiker metal separately recovered from Zn leach residues
+Zn_smelting,zinc,Ge,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,0.55,0.72,0.85,UNEP (2013) Metal Wheel,Separately recovered from Zn leach residues
+Zn_smelting,zinc,Ga,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,0.55,0.72,0.85,UNEP (2013) Metal Wheel,Separately recovered from Zn leach residues
+Zn_smelting,zinc,Cd,3_byproduct_dust_slag,recovery,hydromet_leachate,low,True,0.75,0.85,0.92,UNEP (2013) Metal Wheel,Separately recovered during Zn electrolyte purification
+Zn_smelting,zinc,Pb,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,0.75,0.85,0.92,UNEP (2013) Metal Wheel,Separately recovered via Pb-Ag leach residue
+Zn_smelting,zinc,Ag,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,0.75,0.85,0.92,UNEP (2013) Metal Wheel,Separately recovered via Pb-Ag leach residue
+Zn_smelting,zinc,Cu,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,0.75,0.85,0.92,UNEP (2013) Metal Wheel,Separately recovered from Zn purification cementation cake
+Zn_smelting,zinc,Co,3_byproduct_dust_slag,recovery,hydromet_leachate,none,True,0.60,0.75,0.85,UNEP (2013) Metal Wheel,Separately recovered from Zn purification cake
+Zn_smelting,zinc,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Precipitated as jarosite/goethite or slag; lost as metal
+Zn_smelting,zinc,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports to residue/slag; lost as metal
+Zn_smelting,zinc,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports to residue/slag; lost as metal
+Zn_smelting,zinc,Mg,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports to bleed/residue; lost as metal
+Zn_smelting,zinc,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Not recovered in Zn circuit; lost to residue
+Pb_smelting,lead,Pb,1_carrier,recovery,carrier_metal,none,False,0.92,0.95,0.98,UNEP (2013) Metal Wheel,Base carrier metal in secondary lead smelting and refining
+Pb_smelting,lead,Ag,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.90,0.95,0.98,UNEP (2013) Metal Wheel,Separately recovered via Parkes desilvering / Betts electrorefining
+Pb_smelting,lead,Au,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.90,0.95,0.98,UNEP (2013) Metal Wheel,Separately recovered via Parkes / anode slimes
+Pb_smelting,lead,Sb,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Recovered as antimonial lead or separately refined
+Pb_smelting,lead,Bi,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Separately recovered via Kroll-Betterton debismuthising
+Pb_smelting,lead,Sn,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Separately recovered via Harris refining / solder alloy
+Pb_smelting,lead,Cu,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Separately recovered via copper drossing
+Pb_smelting,lead,In,3_byproduct_dust_slag,recovery,dust_fume_byproduct,none,True,0.55,0.70,0.82,UNEP (2013) Metal Wheel,Separately recoverable from Pb-Sn-In refining residues
+Pb_smelting,lead,Zn,3_byproduct_dust_slag,recovery,dust_fume_byproduct,none,True,0.65,0.78,0.88,UNEP (2013) Metal Wheel,Separately recoverable via slag fuming
+Pb_smelting,lead,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
+Pb_smelting,lead,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
+Pb_smelting,lead,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Forms silicate slag; lost as metal
+Pb_smelting,lead,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
+Ni_Co_smelting,nickel,Ni,1_carrier,recovery,carrier_metal,none,False,0.90,0.94,0.97,UNEP (2013) Metal Wheel,Base carrier metal in Ni/Co smelting and hydrometallurgical refining
+Ni_Co_smelting,nickel,Co,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.85,0.91,0.96,UNEP (2013) Metal Wheel,Co-product separately recovered via solvent extraction / electrowinning
+Ni_Co_smelting,nickel,Cu,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.85,0.91,0.96,UNEP (2013) Metal Wheel,Separately recovered from Cu-Ni matte separation
+Ni_Co_smelting,nickel,Au,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
+Ni_Co_smelting,nickel,Ag,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
+Ni_Co_smelting,nickel,Pd,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
+Ni_Co_smelting,nickel,Pt,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
+Ni_Co_smelting,nickel,Rh,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.75,0.85,0.92,UNEP (2013) Metal Wheel,Separately recovered from Ni refinery anode slimes
+Ni_Co_smelting,nickel,Fe,2_dissolve_alloy,retention,alloy_solution,none,False,0.65,0.80,0.92,UNEP (2013) Metal Wheel,Retained in ferronickel route or oxidised to slag in matte route
+Ni_Co_smelting,nickel,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
+Ni_Co_smelting,nickel,Si,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Forms silicate slag; lost as metal
+Ni_Co_smelting,nickel,Mg,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to smelter slag; lost as metal
+Ni_Co_smelting,nickel,Li,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag unless coupled to slag leaching; lost in pure matte smelting
+Ni_Co_smelting,nickel,Mn,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised largely to smelter slag
+Ni_Co_smelting,nickel,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
+REE_magnet,rare_earth,Nd,1_carrier,recovery,hydromet_leachate,none,True,0.82,0.90,0.95,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target rare-earth element recovered via dedicated magnet recycling
+REE_magnet,rare_earth,Pr,1_carrier,recovery,hydromet_leachate,none,True,0.82,0.90,0.95,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target rare-earth element recovered via dedicated magnet recycling
+REE_magnet,rare_earth,Dy,1_carrier,recovery,hydromet_leachate,none,True,0.82,0.90,0.95,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target heavy rare-earth element recovered via dedicated magnet recycling
+REE_magnet,rare_earth,Tb,1_carrier,recovery,hydromet_leachate,none,True,0.82,0.90,0.95,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target heavy rare-earth element recovered via dedicated magnet recycling
+REE_magnet,rare_earth,Sm,1_carrier,recovery,hydromet_leachate,none,True,0.82,0.90,0.95,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target rare-earth element recovered via dedicated magnet recycling
+REE_magnet,rare_earth,Gd,1_carrier,recovery,hydromet_leachate,none,True,0.82,0.90,0.95,UNEP (2013) Metal Wheel; Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Target rare-earth element recovered via dedicated magnet recycling
+REE_magnet,rare_earth,Fe,2_dissolve_alloy,retention,alloy_solution,none,False,0.75,0.85,0.93,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Retained in short-loop sintered magnet recycling; precipitated as residue in hydromet
+REE_magnet,rare_earth,B,2_dissolve_alloy,retention,alloy_solution,none,False,0.75,0.85,0.93,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Retained in short-loop sintered magnet recycling; lost in hydromet
+REE_magnet,rare_earth,Co,2_dissolve_alloy,retention,alloy_solution,none,False,0.75,0.85,0.93,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Retained in short-loop magnet recycling
+Battery_hydromet,cell,Li,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.75,0.85,0.92,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered as Li2CO3/LiOH via selective battery hydrometallurgy
+Battery_hydromet,cell,Co,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.90,0.95,0.98,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered as CoSO4 via battery hydrometallurgy
+Battery_hydromet,cell,Ni,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.90,0.95,0.98,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered as NiSO4 via battery hydrometallurgy
+Battery_hydromet,cell,Mn,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.82,0.90,0.95,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered as MnSO4 via battery hydrometallurgy
+Battery_hydromet,cell,Cu,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.85,0.92,0.96,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Separately recovered from current-collector fraction or cementation
+Battery_hydromet,cell,Al,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.75,0.85,0.92,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Recovered mechanically from foil fraction or precipitated as Al(OH)3
+Battery_hydromet,cell,P,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.60,0.75,0.88,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Recoverable in dedicated LFP leaching or direct cathode regeneration
+Battery_hydromet,cell,C,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.60,0.75,0.88,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Recoverable as anode graphite via froth flotation / direct regeneration
+Battery_hydromet,cell,Na,2_dissolve_refinable,recovery,hydromet_leachate,none,True,0.60,0.75,0.88,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Recoverable in sodium-ion cathode direct/hydromet circuits
+Battery_hydromet,cell,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,Reuter et al. (2019) Annu. Rev. Mater. Res. 49:253,Precipitated as iron hydroxide residue in standard hydrometallurgy (recovered in direct LFP regeneration)
+Sn_smelting,tin,Sn,1_carrier,recovery,carrier_metal,none,False,0.90,0.94,0.97,UNEP (2013) Metal Wheel,Base carrier metal in secondary tin smelting and refining
+Sn_smelting,tin,Pb,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Separately recovered via vacuum distillation / solder refining
+Sn_smelting,tin,Ag,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Separately recovered from tin electrorefining anode slimes
+Sn_smelting,tin,Bi,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Separately recovered from tin refining residues
+Sn_smelting,tin,Sb,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,none,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Separately recovered from tin refining residues
+Sn_smelting,tin,In,3_byproduct_dust_slag,recovery,dust_fume_byproduct,none,True,0.60,0.75,0.85,UNEP (2013) Metal Wheel,Separately recoverable from Sn-In refining dross and fumes
+Sn_smelting,tin,Cu,2_dissolve_refinable,recovery,anode_slime_or_electrolyte,low,True,0.80,0.88,0.94,UNEP (2013) Metal Wheel,Removed as Cu-Sn dross and routed to copper circuit
+Sn_smelting,tin,Fe,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports to hardhead / slag; lost as metal
+Sn_smelting,tin,Al,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
+Sn_smelting,tin,Nd,4_lost_slag_gas,loss,slag_oxidised,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidised to slag; lost as metal
+Mg_remelting,magnesium,Mg,1_carrier,recovery,carrier_metal,none,False,0.85,0.90,0.95,UNEP (2013) Metal Wheel,Base carrier metal in secondary magnesium remelting
+Mg_remelting,magnesium,Al,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Standard Mg alloying metal (AZ/AM series) retained in secondary Mg alloy
+Mg_remelting,magnesium,Zn,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Standard Mg alloying metal (AZ series) retained in secondary Mg alloy
+Mg_remelting,magnesium,Mn,2_dissolve_alloy,retention,alloy_solution,none,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Standard Mg alloying metal retained in secondary Mg alloy
+Mg_remelting,magnesium,Fe,2_dissolve_alloy,retention,alloy_solution,high,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Severe corrosion-promoting tramp element in secondary Mg alloys
+Mg_remelting,magnesium,Cu,2_dissolve_alloy,retention,alloy_solution,high,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Severe corrosion-promoting tramp element in secondary Mg alloys
+Mg_remelting,magnesium,Ni,2_dissolve_alloy,retention,alloy_solution,high,False,0.88,0.94,0.98,UNEP (2013) Metal Wheel,Severe corrosion-promoting tramp element in secondary Mg alloys
+Mg_remelting,magnesium,Si,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Reports largely to flux/dross unless intentionally alloyed (AS series)
+Mg_remelting,magnesium,Li,4_lost_slag_gas,loss,dross_skim,none,False,0.00,0.00,0.00,UNEP (2013) Metal Wheel,Oxidises to flux/dross during standard remelting

@@ -42,7 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     dry_run = '--dry-run' in args
     overwrite = '--overwrite' in args
     include_placeholders = '--include-placeholders' in args
-    fill_metal_wheel_zeros = '--metal-wheel-zeros' in args
+    fill_metal_wheel_tcs = ('--metal-wheel' in args) or ('--metal-wheel-tcs' in args)
+    fill_metal_wheel_zeros = ('--metal-wheel-zeros' in args) or fill_metal_wheel_tcs
     db_dir = DEFAULT_DB_DIR
     local_db: Path | None = None
     variant = ''
@@ -69,14 +70,16 @@ def main(argv: list[str] | None = None) -> int:
             overwrite=overwrite,
             include_placeholders=include_placeholders,
             fill_metal_wheel_zeros=fill_metal_wheel_zeros,
+            fill_metal_wheel_tcs=fill_metal_wheel_tcs,
             variant=variant,
             dry_run=dry_run,
         )
         mode = 'DRY RUN' if dry_run else 'FILLED'
         print(f'[{mode}] {report.case_folder}')
         for sheet, counts in report.period_counts.items():
-            filled = counts['filled_L1'] + counts['filled_L2'] + counts['filled_L3']
-            mw_note = f', MW={counts["filled_metal_wheel"]}' if counts.get('filled_metal_wheel') else ''
+            mw_cnt = counts.get('filled_metal_wheel', 0)
+            filled = counts['filled_L1'] + counts['filled_L2'] + counts['filled_L3'] + mw_cnt
+            mw_note = f', MW={mw_cnt}' if mw_cnt else ''
             print(f'  {sheet:<14} filled={filled} '
                   f'(L1={counts["filled_L1"]}, L2={counts["filled_L2"]}, L3={counts["filled_L3"]}{mw_note}), '
                   f'kept={counts["kept"]}, ambiguous={counts["ambiguous"]}, missing={counts["missing"]}')

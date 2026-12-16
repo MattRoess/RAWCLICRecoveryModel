@@ -1228,6 +1228,166 @@ def test_detailed_process_and_banded_sankeys() -> None:
     plt.close(fig_tall)
 
 
+def test_quantitative_metal_wheel_tcs_report_and_figure() -> None:
+    """
+    Verify quantitative Metal Wheel partitioning (Rings 1-4), local overlay
+    range preservation, `Metal Wheel` workbook sheet, radial figure, and
+    db_editor validation for `typical_recovery_min/mode/max`.
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    from src import case_tables, db_editor
+    from src.monte_carlo import solve_draws
+    from src.params_schema import Params
+    from src.plot_monte_carlo import figure_metal_wheel
+    from src.recovery_db import (
+        fill_case_from_db,
+        metal_wheel_group_partition,
+        metal_wheel_typical_range,
+        read_metal_wheel,
+    )
+    from src.report import metal_wheel_report
+    from tools import make_skeleton
+
+    # 1. Every row in metal_wheel.csv carries valid Rings 1-4 typical bounds.
+    mw = read_metal_wheel(DEFAULT_DB_DIR)
+    assert list(mw.columns) == METAL_WHEEL_COLUMNS
+    for rec in mw.to_dict(orient='records'):
+        rng = metal_wheel_typical_range(rec)
+        assert rng is not None, f'Missing typical range on {rec}'
+        lo, md, hi = rng
+        assert 0.0 <= lo <= md <= hi <= 1.0, (rec, rng)
+        if rec['wheel_ring'] == '4_lost_slag_gas':
+            assert hi == 0.0, f'Ring 4 must default to 0.0: {rec}'
+
+    # 2. Legacy 10-column local_db metal_wheel.csv preserves public typical ranges.
+    with tempfile.TemporaryDirectory() as tmp:
+        loc_dir = Path(tmp) / 'local_db'
+        loc_dir.mkdir()
+        legacy_cols = [c for c in METAL_WHEEL_COLUMNS if not c.startswith('typical_recovery_')]
+        mw[legacy_cols].head(5).to_csv(loc_dir / 'metal_wheel.csv', index=False)
+        merged = read_metal_wheel(DEFAULT_DB_DIR, local_db=loc_dir)
+        fe_row = merged[(merged['carrier_system'] == 'Fe_steel') & (merged['element'] == 'Fe')].iloc[0]
+        assert metal_wheel_typical_range(fe_row.to_dict()) is not None
+
+        # 3. Ring-3 element with no byproduct stream routes 100% to loss.
+        part_no_bp = metal_wheel_group_partition(
+            'Fe_steel', 'Zn', 'element',
+            [
+                {'output_flow': 'F4-0_steel', 'role': 'recovered', 'output_stream': 'steel'},
+                {'output_flow': 'F4-0_slag', 'role': 'loss', 'output_stream': 'slag'},
+            ],
+            process='Steelmaking', technology='EAF',
+        )
+        assert part_no_bp is not None
+        assert part_no_bp['F4-0_steel']['value'] == 0.0
+        assert part_no_bp['F4-0_slag']['value'] == 1.0
+
+        # 4. Full Rings 1-4 auto-fill + MC solve + Metal Wheel Excel sheet + radial figure!
+        folder = Path(tmp) / 'mw_quant'
+        inp = folder / 'input_data'
+        inp.mkdir(parents=True)
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/Flow ID': 'F1-2', 'Substance_main_parent': 'Unit', 'Value': 1000.0, 'Unit': 'kg'},
+        ]).to_csv(inp / 'inputs.csv', index=False)
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'frame', 'Layer 3': '', 'Layer 4': '', 'Value': 1.00},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'frame', 'Layer 3': 'alloy', 'Layer 4': '', 'Value': 1.00},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'frame', 'Layer 3': 'alloy', 'Layer 4': 'Fe', 'Value': 0.80},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'frame', 'Layer 3': 'alloy', 'Layer 4': 'Cr', 'Value': 0.10},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'frame', 'Layer 3': 'alloy', 'Layer 4': 'Zn', 'Value': 0.05},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'frame', 'Layer 3': 'alloy', 'Layer 4': 'Cu', 'Value': 0.03},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Unit', 'Layer 2': 'frame', 'Layer 3': 'alloy', 'Layer 4': 'Nd', 'Value': 0.02},
+        ]).to_csv(inp / 'composition.csv', index=False)
+        procs = pd.DataFrame([
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F4-0_steel', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'element', 'role': 'recovered', 'carrier_system': 'Fe_steel'},
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F4-0_Zn', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'element', 'role': 'recovered', 'carrier_system': 'Fe_steel'},
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F4-0_slag', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'element', 'role': 'loss', 'carrier_system': 'Fe_steel'},
+        ])
+        case_tables.write_sheet(str(folder), 'processes', procs)
+        skel = make_skeleton.build(str(folder), with_tc_type=True)
+        case_tables.write_sheet(str(folder), 'TCs', skel)
+
+        rep = fill_case_from_db(str(folder), fill_metal_wheel_tcs=True)
+        assert rep.period_counts['TCs']['filled_metal_wheel'] == 15
+        assert rep.period_counts['TCs']['missing'] == 0
+        assert not rep.unbalanced_groups, rep.unbalanced_groups
+
+        run = solve_draws(str(folder), LAYERS, draws=200, seed=0, scenario='', years='', quiet=True)
+        try:
+            summary = run.keys.copy()
+            summary['mean'] = run.values.mean(axis=1)
+            summary['p2_5'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.025)))
+            summary['p50'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.50)))
+            summary['p97_5'] = pd.Series(list(run.values)).map(lambda a: float(pd.Series(a).quantile(0.975)))
+            summary['deterministic'] = summary['mean']
+
+            mw_df = metal_wheel_report(summary, run.tcs, str(folder), run=run)
+            assert not mw_df.empty
+            cu_steel = mw_df[(mw_df['resource'] == 'Cu') & (mw_df['output flow'] == 'F4-0_steel')].iloc[0]
+            assert cu_steel['mw status'] == 'tramp element'
+            nd_slag = mw_df[(mw_df['resource'] == 'Nd') & (mw_df['output flow'] == 'F4-0_slag')].iloc[0]
+            assert abs(float(nd_slag['effective tc %']) - 100.0) < 1e-6
+
+            params = Params()
+            params.run.data_folder = str(folder)
+            wb = Path(tmp) / 'results.xlsx'
+            sheets = write_report_workbook(str(wb), params, run, summary, run.tcs,
+                                           pd.read_csv(inp / 'composition.csv', keep_default_na=False),
+                                           case=str(folder))
+            assert 'Metal Wheel' in sheets
+
+            fig_light = figure_metal_wheel(run, 'light', 'kg')
+            fig_dark = figure_metal_wheel(run, 'dark', 'kg')
+            assert fig_light is not None and fig_dark is not None
+            plt.close(fig_light)
+            plt.close(fig_dark)
+
+            # Compact rounded auto-scaled units & Metal Wheel Sankey banding!
+            from src import plot_flows
+            assert plot_flows._format_mass(150_234_567.8, 'kg') == '150 kt'
+            assert plot_flows._format_mass(1_460_000_000.0, 'kg') == '1.5 Mt'
+            assert plot_flows._format_mass(8_240_000.0, 'kg') == '8.2 kt'
+            assert plot_flows._format_interval(77_000_000.0, 75_000_000.0, 79_000_000.0, 'kg') == '77 kt [75–79]'
+            assert plot_flows._format_interval(100_000_000.0, 100_000_000.0, 100_000_000.0, 'kg') == '100 kt'
+
+            fig_mws = plot_flows.figure_for_draws(
+                'mw_quant', run, run.tcs, None, 'kg', 'light', 2030, split='metal_wheel',
+            )
+            assert fig_mws is not None
+            texts = [t.get_text() for ax in fig_mws.axes for t in ax.texts]
+            assert any('R1 Carrier' in tx for tx in texts), texts
+            assert any('R2 Retained in alloy' in tx for tx in texts), texts
+            assert any('R2 High-tramp in alloy' in tx for tx in texts), texts
+            assert any('R3 Separable byproduct' in tx for tx in texts), texts
+            plt.close(fig_mws)
+        finally:
+            run.close()
+
+        # 5. Template (no carrier system) returns None cleanly for figure_metal_wheel.
+        run_tpl = solve_draws('data/reference/template', LAYERS, draws=100, seed=0, scenario='', years='', quiet=True)
+        try:
+            assert figure_metal_wheel(run_tpl, 'light', 'kg') is None
+        finally:
+            run_tpl.close()
+
+        # 6. db_editor validates typical_recovery_min <= mode <= max on metal_wheel.
+        bad_row = {
+            'carrier_system': 'Fe_steel', 'carrier_resource': 'steel', 'element': 'Zr',
+            'wheel_ring': '2_dissolve_alloy', 'default_tc_type': 'retention',
+            'fate_phase': 'alloy_solution', 'tramp_risk': 'none', 'separable_byproduct': 'False',
+            'typical_recovery_min': '0.90', 'typical_recovery_mode': '0.50', 'typical_recovery_max': '0.80',
+            'source': 'test', 'notes': '',
+        }
+        _, errs, _ = db_editor._validate_row(
+            'metal_wheel', bad_row, scope='public', mode='add',
+            existing_df=mw, existing_match=None, db_dir=DEFAULT_DB_DIR, fallback_db_dir=None,
+        )
+        assert any('Min ≤ Mode ≤ Max' in e for e in errs), errs
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items())
              if name.startswith('test_') and callable(value)]

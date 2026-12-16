@@ -342,6 +342,7 @@ def get_state() -> dict:
             'figures.theme': params.figures.theme,
             'figures.dpi': int(params.figures.dpi),
             'figures.element_figures': bool(params.figures.element_figures),
+            'figures.metal_wheel': bool(params.figures.metal_wheel),
             'figures.sankey_nodes': params.figures.sankey_nodes,
             'figures.sankey_split': params.figures.sankey_split,
             'figures.sankey_detail': list(params.figures.sankey_detail),
@@ -405,6 +406,12 @@ def save_settings(payload: dict) -> dict:
         params.figures.theme = str(payload['figures.theme']).strip()
     if 'figures.dpi' in payload:
         params.figures.dpi = int(payload['figures.dpi'])
+    if 'figures.metal_wheel' in payload:
+        raw_mw = payload['figures.metal_wheel']
+        params.figures.metal_wheel = (
+            raw_mw if isinstance(raw_mw, bool)
+            else str(raw_mw).strip().lower() in ('1', 'true', 'yes', 'on')
+        )
     if 'figures.sankey_nodes' in payload:
         params.figures.sankey_nodes = str(payload['figures.sankey_nodes']).strip()
     if 'figures.sankey_split' in payload:
@@ -792,10 +799,12 @@ def create_new_study(payload: dict, *, base_root: Path | None = None) -> dict:
             db_dir=DEFAULT_DB_DIR,
             local_db=local_db_path,
             fill_metal_wheel_zeros=use_metal_wheel,
+            fill_metal_wheel_tcs=use_metal_wheel,
         )
         for sh, cnt in rep.period_counts.items():
             fill_summary[sh] = {
-                'filled': cnt['filled_L1'] + cnt['filled_L2'] + cnt['filled_L3'],
+                'filled': cnt['filled_L1'] + cnt['filled_L2'] + cnt['filled_L3'] + cnt.get('filled_metal_wheel', 0),
+                'filled_metal_wheel': cnt.get('filled_metal_wheel', 0),
                 'kept': cnt['kept'],
                 'missing': cnt['missing'],
                 'ambiguous': cnt['ambiguous'],
@@ -1112,10 +1121,11 @@ def autofill_tcs(
     case_folder: str,
     *,
     metal_wheel_zeros: bool = True,
+    metal_wheel_tcs: bool = True,
     expected_mtime: str | None = None,
     force: bool = False,
 ) -> dict:
-    """Fill remaining blank TCs in `case.xlsx` from the common database (+ local overlay)."""
+    """Fill remaining blank TCs in `case.xlsx` from the common database (+ Metal Wheel Rings 1–4)."""
     case_path = safe_repo_path(case_folder)
     inp_dir = case_path / 'input_data'
     cur_mtime, cur_human = case_mtime_info(inp_dir)
@@ -1130,7 +1140,7 @@ def autofill_tcs(
         'case',
         inp_dir,
         label='Before DB auto-fill',
-        summary='Automatic backup before filling blank TCs from Common Database',
+        summary='Automatic backup before filling blank TCs from Common Database & Metal Wheel',
     )
 
     local_db = LOCAL_DB_DIR if _is_private_case_path(case_folder) and LOCAL_DB_DIR.exists() else None
@@ -1139,6 +1149,7 @@ def autofill_tcs(
         db_dir=DEFAULT_DB_DIR,
         local_db=local_db,
         fill_metal_wheel_zeros=metal_wheel_zeros,
+        fill_metal_wheel_tcs=metal_wheel_tcs,
     )
     # Re-apply soft-grey formatting cleanly
     for sh in ('TCs', 'TCs_improved'):
@@ -1147,7 +1158,8 @@ def autofill_tcs(
             case_tables.write_sheet(str(case_path), sh, df)
     summary = {
         sh: {
-            'filled': c['filled_L1'] + c['filled_L2'] + c['filled_L3'],
+            'filled': c['filled_L1'] + c['filled_L2'] + c['filled_L3'] + c.get('filled_metal_wheel', 0),
+            'filled_metal_wheel': c.get('filled_metal_wheel', 0),
             'kept': c['kept'],
             'missing': c['missing'],
             'ambiguous': c['ambiguous'],
@@ -1482,14 +1494,15 @@ def get_results(study_id: str = '', case_folder: str = '') -> dict:
             else:
                 essential_figs.append(item)
 
-    # Order essential figures with material_fate & total first!
-    order_hint = {'material_fate': 0, 'total': 1, 'recovery_rate': 2, 'over_time': 3,
-                  'pdf_all': 4, 'structure': 5, 'structure_coefficients': 6}
+    # Order essential figures with material_fate, metal_wheel, metal_wheel_sankey & total first!
+    order_hint = {'material_fate': 0, 'metal_wheel': 1, 'metal_wheel_sankey': 2,
+                  'total': 3, 'recovery_rate': 4, 'over_time': 5,
+                  'pdf_all': 6, 'structure': 7, 'structure_coefficients': 8}
     essential_figs.sort(key=lambda x: (order_hint.get(x['stem'], 99), x['stem']))
 
     tables = {}
     if xlsx.exists():
-        for sh in ('Overview', 'Recovered', 'Material fate', 'Sensitivity (GSA)', 'Mass balance'):
+        for sh in ('Overview', 'Recovered', 'Material fate', 'Metal Wheel', 'Sensitivity (GSA)', 'Mass balance'):
             tables[sh] = _read_excel_sheet_records(xlsx, sh)
 
     return {
@@ -1537,7 +1550,7 @@ class JobManager:
 
     def start(self, stage: str, *, study: str = '', draws: int | None = None,
               fill_db: bool = False, metal_wheel_zeros: bool = False,
-              code_only: bool = False) -> dict:
+              metal_wheel_tcs: bool = False, code_only: bool = False) -> dict:
         if stage not in STAGE_SCRIPTS and stage != 'all':
             raise ValueError(f'Unknown stage {stage!r}.')
 
@@ -1554,14 +1567,16 @@ class JobManager:
 
         commands = self._build_commands(
             stage, study=study, draws=draws, fill_db=fill_db,
-            metal_wheel_zeros=metal_wheel_zeros, code_only=code_only,
+            metal_wheel_zeros=metal_wheel_zeros,
+            metal_wheel_tcs=metal_wheel_tcs, code_only=code_only,
         )
         t = threading.Thread(target=self._run_worker, args=(job, commands, study), daemon=True)
         t.start()
         return self.snapshot(job_id)
 
     def _build_commands(self, stage: str, *, study: str, draws: int | None,
-                        fill_db: bool, metal_wheel_zeros: bool, code_only: bool) -> list[tuple[str, list[str]]]:
+                        fill_db: bool, metal_wheel_zeros: bool,
+                        metal_wheel_tcs: bool, code_only: bool) -> list[tuple[str, list[str]]]:
         py = venv_python() if os.path.exists(venv_python()) else sys.executable
         seq = ['00', '01', '02', '03', '04'] if stage == 'all' else [stage]
         out: list[tuple[str, list[str]]] = []
@@ -1571,7 +1586,9 @@ class JobManager:
             if st == '01':
                 if fill_db:
                     cmd.append('--fill')
-                if metal_wheel_zeros:
+                if metal_wheel_tcs:
+                    cmd.append('--metal-wheel')
+                elif metal_wheel_zeros:
                     cmd.append('--metal-wheel-zeros')
             elif st == '04' and draws is not None and int(draws) > 0:
                 cmd.append(f'--draws={int(draws)}')

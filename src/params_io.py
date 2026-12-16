@@ -49,8 +49,9 @@ _STATIC_DROPDOWNS: dict[str, tuple[str, ...]] = {
     'figures.pdf': ('True', 'False'),
     'figures.theme': ('light', 'dark'),
     'figures.element_figures': ('True', 'False'),
+    'figures.metal_wheel': ('True', 'False'),
     'figures.sankey_nodes': ('process', 'flow'),
-    'figures.sankey_split': ('component_material', 'material', 'component', 'element', 'none'),
+    'figures.sankey_split': ('component_material', 'material', 'component', 'element', 'metal_wheel', 'none'),
 }
 
 _FORMAT_HINTS: dict[str, str] = {
@@ -69,9 +70,10 @@ _FORMAT_HINTS: dict[str, str] = {
     'monte_carlo.sum_to_one': 'Dropdown: condition | normalise | none',
     'figures.dpi': 'Integer DPI (e.g. 200 or 300)',
     'figures.theme': 'Dropdown: light | dark',
+    'figures.metal_wheel': 'Dropdown: True | False (radial UNEP Metal Wheel chart)',
     'figures.resources': 'Blank = all/study default, or semicolon/JSON list',
     'figures.sankey_nodes': 'Dropdown: process | flow',
-    'figures.sankey_split': 'Dropdown: component_material | material | component | element | none',
+    'figures.sankey_split': 'Dropdown: component_material | material | component | element | metal_wheel | none',
     'figures.sankey_detail': "Blank = none, or list e.g. 'material; component'",
     'figures.sankey_components_after': "Blank = auto-detect, process number (e.g. '2'), or 'none'",
     'figures.sankey_by_component': "Blank = auto-detect, numbers (e.g. '3, 4'), or 'none'",

@@ -195,6 +195,7 @@ async function loadState() {
   $('#run-draws').value = s['data.draws'] || 10000;
   $('#run-ram').value = s['monte_carlo.memory_budget_gb'] || 8;
   $('#run-sumrule').value = s['monte_carlo.sum_to_one'] || 'condition';
+  if ($('#run-metal-wheel')) $('#run-metal-wheel').checked = s['figures.metal_wheel'] !== false;
   setRunSettingsDirty(false);
 
   populateStudyDropdowns();
@@ -1244,6 +1245,7 @@ async function saveRunSettings() {
         'data.draws': Number($('#run-draws').value),
         'monte_carlo.memory_budget_gb': Number($('#run-ram').value),
         'monte_carlo.sum_to_one': $('#run-sumrule').value,
+        'figures.metal_wheel': $('#run-metal-wheel') ? $('#run-metal-wheel').checked : true,
       }),
     });
     setRunSettingsDirty(false);
@@ -1269,6 +1271,7 @@ async function startStage(stage) {
   $('#job-highlights').classList.add('hidden');
   state.jobLineCursor = 0;
 
+  const mwStage01 = Boolean($('#run-stage01-mw')?.checked) && (stage === '01' || stage === 'all');
   try {
     const job = await api('/api/run', {
       method: 'POST',
@@ -1276,6 +1279,8 @@ async function startStage(stage) {
         stage,
         study,
         draws: stage === '04' || stage === 'all' ? draws : null,
+        fill_db: mwStage01,
+        metal_wheel_tcs: mwStage01,
         code_only: stage === '99',
       }),
     });
@@ -1618,6 +1623,7 @@ async function autofillTCsFromDB(force = false) {
       body: JSON.stringify({
         case: folder,
         metal_wheel_zeros: true,
+        metal_wheel_tcs: true,
         expected_mtime: state.tcData?.file_mtime || '',
         force,
       }),
@@ -2432,6 +2438,7 @@ function bindEvents() {
   $('#run-draws').oninput = () => setRunSettingsDirty(true);
   $('#run-ram').oninput = () => setRunSettingsDirty(true);
   $('#run-sumrule').onchange = () => setRunSettingsDirty(true);
+  if ($('#run-metal-wheel')) $('#run-metal-wheel').onchange = () => setRunSettingsDirty(true);
   $$('#tab-run .chip[data-draws]').forEach((c) => {
     c.onclick = () => { $('#run-draws').value = c.dataset.draws; setRunSettingsDirty(true); };
   });

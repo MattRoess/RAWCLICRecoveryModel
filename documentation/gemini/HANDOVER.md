@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-16 13:10 CET  
+**Last updated:** 2026-12-16 14:35 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -130,13 +130,28 @@
     - Verified with `../FigureTests` v0.12.0 (**0 faults** across all 11 audited `template` + multi-stage process figures) and visual PNG inspection.
   - Added `test_detailed_process_and_banded_sankeys()` in `tests/test_recovery_db.py`; realigned this Mac's stale local git ref (`722431c` → `origin/main`), updated `README.md`, `documentation/USER_GUIDE.md`, and `documentation/README.md`.
 
-### Full Code Test Verification
-- `99_check_all.py --code`: **10 of 10 test suites passed (197/197 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (15/15), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8).
-- Live browser verification (`RECOVERY_PUBLIC_ONLY=1`) confirmed **0 JS console errors** across Phases A, B, C, and all 6 usability improvements.
+- **Quantitative UNEP Metal Wheel Engine, Radial Figure, Compact Sankey Units & Metal Wheel Sankeys (`2026-12-16`):**
+  - **Quantitative Rings 1–4 defaults in `data/database/metal_wheel.csv` (+ synchronized `recovery_database.xlsx`):** Extended all 191 element–carrier rows (10 carrier systems) with literature-backed `typical_recovery_min`, `typical_recovery_mode`, `typical_recovery_max` bounds (UNEP 2013; Nakajima et al. 2010/2011; Reuter et al. 2019; Ring 4 fixed at `0.00`). Updated `METAL_WHEEL_COLUMNS`, `src/db_editor.py` schema & bounds validation, and hardened `read_metal_wheel()` so legacy 10-column local overlays inherit public ranges, plus hardened `harvest_cases()` to preserve committed `RAWCLICMaterials` rows whenever `../RAWCLICMaterials/` is not present locally.
+  - **Group-level Metal Wheel TC partitioning (`src/recovery_db.py`, Stage 01, CLI & Web App):** Added `metal_wheel_typical_range()` and `metal_wheel_group_partition()` guaranteeing exact sum-to-1 closure across Rings 1–4 (with automatic `is_residual = 1` / `auto (1 - others)` slag/dross complements, Ring-3 byproduct routing when a dedicated byproduct outlet exists, and Ring-4 zeros). Wired `--metal-wheel` / `--metal-wheel-tcs` across `01_database_and_translations.py`, `tools/fill_case_from_db.py`, `tools/make_skeleton.py`, and the Web App (`src/webapp.py`, `src/webapp_backend.py`, `src/webapp_static/{index.html,app.js}`).
+  - **`Metal Wheel` workbook sheet & radial UNEP figure (`src/report.py`, `src/plot_monte_carlo.py`, `src/figure_style.py`, `src/params_schema.py`, `src/params_io.py`):**
+    - Added `metal_wheel_report()` writing the **`Metal Wheel`** sheet in `recovery_results.xlsx` (exact per-draw `p2.5`/`p97.5`, effective TC %, literature typical %, tramp risk, and alignment status) and exposed it as a clickable table subtab in Web App Tab 5.
+    - Added `figure_metal_wheel()` generating top-level essential `metal_wheel.png` (concentric R1–R4 wheels per active carrier system, simulated carrier yields/masses, boxed R2–R4 element badges, `*` high-tramp markers, and UNEP reference context), controlled via `figures.metal_wheel` in `params.xlsx` and Web App Tab 2.
+  - **Compact auto-scaled Sankey units & Metal Wheel Sankeys (`src/plot_flows.py`, Stage 03, Stage 04 & Web App):**
+    - Replaced verbose raw working-unit decimals on all Sankey bars, intervals, and legends with clean rounded auto-scaled SI units (`mg`, `g`, `kg`, `t`, `kt`, `Mt`, e.g., `150 kt`, `77 kt [75–79]`, `8.2 kt [7.9–8.5]`, `1.5 Mt`).
+    - Added automatic Metal Wheel carrier annotations on smelter bars (`· Fe wheel`, `· Cu wheel`, `· Al wheel`) and outcome tags on terminal metallurgical outputs (`(R1 Carrier)`, `(R2 Alloy)`, `(R2 Tramp*)`, `(R3 Byproduct)`, `(R4 Lost)`).
+    - Added `sankey_split = 'metal_wheel'` and top-level essential **`metal_wheel_sankey.png`** (in Stage 03 `deterministic/` and Stage 04 top-level + Web App Tab 5), backward-propagating exact terminal UNEP Metal Wheel fate shares (`R1 Carrier metal`, `R2 Refinable`, `R2 Retained in alloy`, `R2 High-tramp in alloy`, `R3 Separable byproduct`, `R4 Smelter slag / dross`, `Sorting / mechanical loss`, `Handed off`) across every ribbon.
+  - **Verification:**
+    - `../FigureTests` v0.12.0 audit: **0 faults** across all 4 `metal_wheel.png` variants (3-wheel light/dark, Layer-4 multi-ring light/dark) and **0 faults** on deterministic & Layer-4 multi-ring `metal_wheel_sankey.png`; all figures visually verified.
+    - Added `test_quantitative_metal_wheel_tcs_report_and_figure()` in `tests/test_recovery_db.py`; updated `documentation/DESIGN_recovery_database.md` and `documentation/USER_GUIDE.md`.
+    - Live local Web App verified on `http://127.0.0.1:8765/` (`0` JS console errors; Tab 2 Metal Wheel toggles + Tab 5 `Metal Wheel` sheet tab confirmed).
 
-### Current Local State & Switching Macs Note (`2026-12-13`)
-- All public code, 8-file common database (`data/database/`), Web App (Phases A–C + usability polish), tests (`196/196`), `USER_GUIDE.md/.pdf`, and `WEBAPP_USER_GUIDE.md/.pdf` are committed and pushed on `origin/main`.
-- On Matthias's Mac, `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` are intentionally left unstaged locally so his local Positron study selection (`data.draws = 200000`) stays active without leaking any private study name to public GitHub. (Before any future commit touching `params.xlsx`, run `RECOVERY_PUBLIC_ONLY=1 ./.venv/bin/python 00_parameters.py` or `git checkout params.xlsx documentation/PARAMETER_REFERENCE.md`.)
+### Full Code Test Verification
+- `99_check_all.py --code`: **10 of 10 test suites passed (198/198 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (16/16), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8).
+- Live browser verification confirmed **0 JS console errors** across Phases A, B, C, Metal Wheel UI controls, and all 6 usability improvements.
+
+### Current Local State & Switching Macs Note (`2026-12-16`)
+- All public code, 8-file common database (`data/database/`, incl. 13-column `metal_wheel.csv`), Web App (with Metal Wheel toggles & Tab 5 `Metal Wheel` sheet + `metal_wheel.png` / `metal_wheel_sankey.png`), tests (`198/198`), `USER_GUIDE.md/.pdf`, and `WEBAPP_USER_GUIDE.md/.pdf` are committed and pushed on `origin/main`.
+- On Matthias's Mac, `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` are intentionally restored locally after each public push so his local study selection stays active without leaking any private study name to public GitHub. (Before any future commit touching `params.xlsx`, run `RECOVERY_PUBLIC_ONLY=1 ./.venv/bin/python 00_parameters.py` or `git checkout params.xlsx documentation/PARAMETER_REFERENCE.md`.)
 
 ---
 

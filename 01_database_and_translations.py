@@ -10,6 +10,7 @@ translation table, and optional private local overlay before running a study.
 
     ./.venv/bin/python 01_database_and_translations.py
     ./.venv/bin/python 01_database_and_translations.py --fill
+    ./.venv/bin/python 01_database_and_translations.py --fill --metal-wheel
     ./.venv/bin/python 01_database_and_translations.py --fill --metal-wheel-zeros
 
 What this stage does:
@@ -105,7 +106,8 @@ def main(argv=None) -> int:
 
     raw_args = list(sys.argv[1:] if argv is None else argv)
     do_fill = '--fill' in raw_args
-    mw_zeros = '--metal-wheel-zeros' in raw_args
+    mw_tcs = ('--metal-wheel' in raw_args) or ('--metal-wheel-tcs' in raw_args)
+    mw_zeros = ('--metal-wheel-zeros' in raw_args) or mw_tcs
     cli_cases = [arg for arg in raw_args if not arg.startswith('--')]
     if cli_cases:
         params.run.data_folder = '; '.join(cli_cases)
@@ -133,13 +135,16 @@ def main(argv=None) -> int:
             local_db=local_db,
             dry_run=not do_fill,
             fill_metal_wheel_zeros=mw_zeros,
+            fill_metal_wheel_tcs=mw_tcs,
         )
         total_filled = 0
         for sheet, counts in report.period_counts.items():
+            mw_cnt = counts.get('filled_metal_wheel', 0)
             filled = (counts.get('filled_L1', 0) + counts.get('filled_L2', 0)
-                      + counts.get('filled_L3', 0) + counts.get('filled_metal_wheel', 0))
+                      + counts.get('filled_L3', 0) + mw_cnt)
             total_filled += filled
-            print(f'  {folder} [{sheet}]: filled={filled}, '
+            mw_note = f' (incl. {mw_cnt} Metal Wheel)' if mw_cnt else ''
+            print(f'  {folder} [{sheet}]: filled={filled}{mw_note}, '
                   f'kept={counts.get("kept", 0)}, '
                   f'missing={counts.get("missing", 0)}, '
                   f'ambiguous={counts.get("ambiguous", 0)}')

@@ -127,7 +127,7 @@ Everything product-specific lives in **7 editable tables** inside `data/database
 | `material_rules.csv` | Metals-first classification priority rules (`priority_rank`, `material_group`, `is_metal`, `match_type`, `pattern`, `canonical_resource`). | Add a rule if a new alloy family or component naming pattern appears. |
 | `materials.csv` | Canonical catalogue of metals, alloys, elements, and non-metals (metals strictly first, seeded read-only from `../RAWCLICMaterials/`). | Auto-maintained by Stage `01`; add aliases if needed. |
 | `processes.csv` | Canonical recovery processes & technologies with Metal Wheel `carrier_system` links. | Auto-maintained by Stage `01`; link new smelters to their carrier system. |
-| `metal_wheel.csv` | **UNEP (2013) / Reuter et al. (2019) / Nakajima et al. (2010–2011) Metal Wheel** (`191` rows across `10` carrier-metal systems: `Fe_steel`, `Cu_smelting`, `Al_remelting`, `Zn_smelting`, `Pb_smelting`, `Ni_Co_smelting`, `Sn_smelting`, `Mg_remelting`, `REE_magnet`, `Battery_hydromet`). | Reference metallurgy table; automatically validates TCs (`WARNING [MW]`) and optionally fills Ring-4 zeros. |
+| `metal_wheel.csv` | **UNEP (2013) / Reuter et al. (2019) / Nakajima et al. (2010–2011) Metal Wheel** (`191` rows across `10` carrier-metal systems: `Fe_steel`, `Cu_smelting`, `Al_remelting`, `Zn_smelting`, `Pb_smelting`, `Ni_Co_smelting`, `Sn_smelting`, `Mg_remelting`, `REE_magnet`, `Battery_hydromet`) with quantitative Rings 1–4 default transfer ranges (`typical_recovery_min/mode/max`). | Reference metallurgy table; automatically validates TCs (`WARNING [MW]`), fills Rings 1–4 default TCs (`--metal-wheel`), and powers the Stage `04` `Metal Wheel` sheet and radial `metal_wheel.png` figure. |
 | `transfer_coefficients.csv` | Common TC library across `current` and `improved` periods with `value, value_min, value_max`, `tc_type`, `source`, `status`, colour-coded **`source_origin`**, and explicit **`estimation_method`**. | Auto-harvested by Stage `01`; edit `source_origin` / `estimation_method` in `recovery_database.xlsx` or CSV (preserved across rebuilds). Placeholders are **never** auto-filled unless explicitly requested. |
 
 ### Colour-Coded TC Provenance (`recovery_database.xlsx`)
@@ -180,9 +180,9 @@ Place private rows in `data/raw/database_local/` (`studies.csv`, `translations.c
 4. **Register your study & plain-English labels (no Python edits):**
    - Add one row to `data/database/studies.csv` (or `data/raw/database_local/studies.csv` for private data).
    - Add/customize display names in `data/database/translations.csv` (or `data/raw/database_local/translations.csv`).
-5. **Fill remaining blank TCs from the common DB + Metal Wheel, then run `00` → `04`:**
+5. **Fill remaining blank TCs from the common DB + Metal Wheel (Rings 1–4), then run `00` → `04`:**
    ```bash
-   ./.venv/bin/python 01_database_and_translations.py --fill --metal-wheel-zeros data/raw/<product>
+   ./.venv/bin/python 01_database_and_translations.py --fill --metal-wheel data/raw/<product>
    ./.venv/bin/python 02_check_inputs.py data/raw/<product>
    ./.venv/bin/python 03_run_model.py data/raw/<product>
    ./.venv/bin/python 04_run_monte_carlo.py data/raw/<product>

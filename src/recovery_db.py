@@ -144,6 +144,7 @@ SOURCE_ORIGIN_STYLES: dict[str, tuple[str, str]] = {
 METAL_WHEEL_COLUMNS = [
     'carrier_system', 'carrier_resource', 'element', 'wheel_ring',
     'default_tc_type', 'fate_phase', 'tramp_risk', 'separable_byproduct',
+    'typical_recovery_min', 'typical_recovery_mode', 'typical_recovery_max',
     'source', 'notes',
 ]
 
@@ -576,6 +577,28 @@ def read_metal_wheel(
         loc = _read_table_csv_or_xlsx(
             local_path, 'metal_wheel.csv', 'metal_wheel', METAL_WHEEL_COLUMNS)
         if not loc.empty:
+            # Backfill blank typical_recovery_* fields in older 10-column local
+            # overlays from the matching public base row instead of blanking them.
+            range_cols = ('typical_recovery_min', 'typical_recovery_mode', 'typical_recovery_max')
+            if not base.empty:
+                base_ranges = {
+                    (_cell_text(r.carrier_system).lower(), _cell_text(r.element).lower()): (
+                        _cell_text(r.typical_recovery_min),
+                        _cell_text(r.typical_recovery_mode),
+                        _cell_text(r.typical_recovery_max),
+                    )
+                    for r in base.itertuples(index=False)
+                }
+                loc = loc.copy()
+                for idx, r in loc.iterrows():
+                    if not any(_cell_text(r[c]) for c in range_cols):
+                        hit = base_ranges.get((
+                            _cell_text(r['carrier_system']).lower(),
+                            _cell_text(r['element']).lower(),
+                        ))
+                        if hit and any(hit):
+                            for col_c, val_c in zip(range_cols, hit):
+                                loc.at[idx, col_c] = val_c
             return _merge_overlay(base, loc, ['carrier_system', 'element'])
     return base.reset_index(drop=True)
 
@@ -711,6 +734,217 @@ def lookup_metal_wheel(
         if str(elem_info['canonical_resource']).lower() == tgt_canon:
             return row.to_dict()
     return None
+
+
+METAL_WHEEL_RING_LABELS: dict[str, str] = {
+    '1_carrier': 'Ring 1 (Carrier metal)',
+    '2_dissolve_alloy': 'Ring 2 (Alloy retention)',
+    '2_dissolve_refinable': 'Ring 2 (Refinable)',
+    '3_byproduct_dust_slag': 'Ring 3 (Byproduct)',
+    '4_lost_slag_gas': 'Ring 4 (Lost to slag/gas)',
+}
+
+
+def metal_wheel_typical_range(mw_entry: dict | None) -> tuple[float, float, float] | None:
+    """
+    Parse `(typical_recovery_min, typical_recovery_mode, typical_recovery_max)`
+    from one `metal_wheel.csv` entry. Returns `(0.0, 0.0, 0.0)` for Ring 4
+    even if cells are blank, or `None` when no valid range is present.
+    """
+    if mw_entry is None:
+        return None
+    ring = _cell_text(mw_entry.get('wheel_ring', ''))
+    lo = _to_float(mw_entry.get('typical_recovery_min', ''))
+    md = _to_float(mw_entry.get('typical_recovery_mode', ''))
+    hi = _to_float(mw_entry.get('typical_recovery_max', ''))
+    if md is None:
+        if ring == '4_lost_slag_gas':
+            return (0.0, 0.0, 0.0)
+        return None
+    lo = md if lo is None else lo
+    hi = md if hi is None else hi
+    lo = max(0.0, min(1.0, float(lo)))
+    md = max(0.0, min(1.0, float(md)))
+    hi = max(0.0, min(1.0, float(hi)))
+    if lo > md + 1e-9 or md > hi + 1e-9:
+        return None
+    return (lo, md, hi)
+
+
+def metal_wheel_group_partition(
+    carrier_system: str,
+    target_key: str,
+    target_layer: str,
+    outputs: list[dict],
+    *,
+    process: str = '',
+    technology: str = '',
+    keyed_at: str = '',
+    include_rings_1_to_3: bool = True,
+    use_residual_label: bool = True,
+    metal_wheel: pd.DataFrame | None = None,
+    rules: pd.DataFrame | None = None,
+    db_dir: str | Path = DEFAULT_DB_DIR,
+    local_db: str | Path | None = None,
+) -> dict[str, dict] | None:
+    """
+    Compute an exact sum-to-1 Metal Wheel transfer-coefficient partition across
+    every output flow of one metallurgical carrier-process group.
+
+    Each item in `outputs` must provide `output_flow`, `role`, and `output_stream`.
+    Returns `{output_flow: {value, value_min, value_max, tc_type, is_residual,
+    source_origin, estimation_method, source}}` or `None` if the group cannot be
+    partitioned unambiguously (e.g. non-carrier element, non-recovered/loss
+    routes, or != 1 loss outlet).
+    """
+    from src.sampling import AUTO_BOUND_LABEL
+
+    csys = _cell_text(carrier_system)
+    if not csys or not outputs:
+        return None
+    roles = [_cell_text(o.get('role', '')).lower() for o in outputs]
+    if any(r not in ('recovered', 'loss') for r in roles):
+        return None
+    rec_outs = [o for o, r in zip(outputs, roles) if r == 'recovered']
+    loss_outs = [o for o, r in zip(outputs, roles) if r == 'loss']
+    if len(loss_outs) != 1 or not rec_outs:
+        return None
+
+    wheel = metal_wheel if metal_wheel is not None else read_metal_wheel(db_dir=db_dir, local_db=local_db)
+    rule_df = rules if rules is not None else read_material_rules(db_dir=db_dir, local_db=local_db)
+    mw = lookup_metal_wheel(csys, target_key, target_layer, metal_wheel=wheel, rules=rule_df)
+    if mw is None:
+        return None
+
+    ring = _cell_text(mw.get('wheel_ring', ''))
+    if not include_rings_1_to_3 and ring != '4_lost_slag_gas':
+        return None
+    rng = metal_wheel_typical_range(mw)
+    if rng is None:
+        return None
+
+    r_min, r_mode, r_max = rng
+    ring_label = METAL_WHEEL_RING_LABELS.get(ring, ring)
+    phase = _cell_text(mw.get('fate_phase', '')) or 'slag_oxidised'
+    mw_src = _cell_text(mw.get('source', '')) or 'UNEP (2013) Metal Wheel'
+    carrier_res = _cell_text(mw.get('carrier_resource', '')).lower()
+    mw_elem = _cell_text(mw.get('element', '')).lower()
+    tgt_info = classify_material_detail(target_key, target_layer, rules=rule_df)
+    tgt_canon = str(tgt_info['canonical_resource']).lower()
+
+    # Select which recovered output stream (if any) receives the target metal/byproduct.
+    target_rec: dict | None = None
+    if ring != '4_lost_slag_gas' and r_max > 1e-12:
+        # 1. Dedicated target stream explicitly naming this element or canonical resource
+        #    (for Rings 2-3, prefer a non-carrier stream first, e.g. F4-0_Zn over F4-0_steel).
+        dedicated_non_carrier: list[dict] = []
+        dedicated_any: list[dict] = []
+        for out in rec_outs:
+            stream = _cell_text(out.get('output_stream', ''))
+            tokens = set(_split_tokens(stream))
+            s_canon, _ = _stream_metal_resource(stream, rule_df)
+            s_canon_l = s_canon.lower()
+            matches_target = (
+                (mw_elem and mw_elem in tokens)
+                or (_cell_text(target_key).lower() in tokens)
+                or (s_canon_l and tgt_canon and s_canon_l == tgt_canon)
+            )
+            if matches_target:
+                dedicated_any.append(out)
+                if s_canon_l != carrier_res:
+                    dedicated_non_carrier.append(out)
+        if ring != '1_carrier' and dedicated_non_carrier:
+            target_rec = dedicated_non_carrier[0]
+        elif dedicated_any:
+            target_rec = dedicated_any[0]
+        elif ring in ('1_carrier', '2_dissolve_alloy', '2_dissolve_refinable'):
+            # 2. Carrier base-metal stream (Ring 1 carrier or Ring 2 alloy/matte dissolution)
+            for out in rec_outs:
+                s_canon, _ = _stream_metal_resource(_cell_text(out.get('output_stream', '')), rule_df)
+                if carrier_res and s_canon.lower() == carrier_res:
+                    target_rec = out
+                    break
+            if target_rec is None and len(rec_outs) == 1:
+                target_rec = rec_outs[0]
+        # Ring 3 with no dedicated byproduct stream -> target_rec remains None (reports to dust/loss).
+
+    result: dict[str, dict] = {}
+    loss_flow = _cell_text(loss_outs[0]['output_flow'])
+
+    if target_rec is None or r_max <= 1e-12:
+        note = f'[Metal Wheel: {csys}] {mw_src}: {ring_label} ({phase})'
+        for out in rec_outs:
+            oflow = _cell_text(out['output_flow'])
+            tt = infer_tc_type(
+                'recovered', target_key, target_layer, _cell_text(out.get('output_stream', '')),
+                process=process, technology=technology, carrier_system=csys,
+                keyed_at=keyed_at or target_layer, metal_wheel=wheel, rules=rule_df,
+            )
+            result[oflow] = {
+                'value': 0.0, 'value_min': 0.0, 'value_max': 0.0,
+                'tc_type': tt, 'is_residual': '',
+                'source_origin': 'physical_rule',
+                'estimation_method': 'metal_wheel_default',
+                'source': note,
+            }
+        result[loss_flow] = {
+            'value': 1.0, 'value_min': 1.0, 'value_max': 1.0,
+            'tc_type': 'loss', 'is_residual': '',
+            'source_origin': 'physical_rule',
+            'estimation_method': 'metal_wheel_default',
+            'source': note,
+        }
+        return result
+
+    target_flow = _cell_text(target_rec['output_flow'])
+    for out in rec_outs:
+        oflow = _cell_text(out['output_flow'])
+        tt = infer_tc_type(
+            'recovered', target_key, target_layer, _cell_text(out.get('output_stream', '')),
+            process=process, technology=technology, carrier_system=csys,
+            keyed_at=keyed_at or target_layer, metal_wheel=wheel, rules=rule_df,
+        )
+        if oflow == target_flow:
+            result[oflow] = {
+                'value': round(r_mode, 6),
+                'value_min': round(r_min, 6),
+                'value_max': round(r_max, 6),
+                'tc_type': tt,
+                'is_residual': '',
+                'source_origin': 'peer_reviewed_literature',
+                'estimation_method': 'metal_wheel_default',
+                'source': f'[Metal Wheel: {csys}] {mw_src}: {ring_label} ({phase})',
+            }
+        else:
+            result[oflow] = {
+                'value': 0.0, 'value_min': 0.0, 'value_max': 0.0,
+                'tc_type': tt, 'is_residual': '',
+                'source_origin': 'physical_rule',
+                'estimation_method': 'metal_wheel_default',
+                'source': f'[Metal Wheel: {csys}] zero to non-target stream ({ring_label})',
+            }
+
+    loss_mode = round(1.0 - r_mode, 6)
+    has_spread = (r_max - r_min) > 1e-9
+    if has_spread and use_residual_label:
+        loss_min: float | str = AUTO_BOUND_LABEL
+        loss_max: float | str = AUTO_BOUND_LABEL
+        loss_res = '1'
+    else:
+        loss_min = round(1.0 - r_max, 6)
+        loss_max = round(1.0 - r_min, 6)
+        loss_res = ''
+    result[loss_flow] = {
+        'value': loss_mode,
+        'value_min': loss_min,
+        'value_max': loss_max,
+        'tc_type': 'loss',
+        'is_residual': loss_res,
+        'source_origin': 'physical_rule',
+        'estimation_method': 'metal_wheel_default',
+        'source': f'[Metal Wheel: {csys}] slag/dross complement ({phase})',
+    }
+    return result
 
 
 def infer_tc_type(
@@ -1218,6 +1452,8 @@ def harvest_cases(
             }
 
     # 1. Seed canonical materials from read-only RAWCLICMaterials first.
+    #    When ../RAWCLICMaterials/ is unavailable locally, preserve any existing
+    #    RAWCLICMaterials-sourced rows already committed in `preserve_existing_dir`.
     for rec in _index_rawclic_materials(rawclic_materials_dir, rules=rules):
         key = (rec['material_key'], rec['layer'])
         if key not in mat_records:
@@ -1228,6 +1464,32 @@ def harvest_cases(
             }
         elif rec['rawclic_materials_source']:
             mat_records[key]['_sources'].add(rec['rawclic_materials_source'])
+
+    if rawclic_materials_dir is None and preserve_existing_dir is not None:
+        existing_mat = _read_table_csv_or_xlsx(
+            Path(preserve_existing_dir), 'materials.csv', 'materials', MATERIAL_COLUMNS)
+        if not existing_mat.empty and 'rawclic_materials_source' in existing_mat.columns:
+            for r in existing_mat.itertuples(index=False):
+                src_tag = _cell_text(r.rawclic_materials_source)
+                if not src_tag:
+                    continue
+                key = (_cell_text(r.material_key), _cell_text(r.layer))
+                if key[0] and key not in mat_records:
+                    mat_records[key] = {
+                        'material_key': key[0],
+                        'layer': key[1],
+                        'priority_rank': int(_to_float(r.priority_rank) or 50),
+                        'material_group': _cell_text(r.material_group),
+                        'is_metal': is_truthy_flag(r.is_metal),
+                        'canonical_resource': _cell_text(r.canonical_resource),
+                        'display_name': _cell_text(r.display_name),
+                        'aliases': _cell_text(r.aliases),
+                        'rawclic_materials_source': src_tag,
+                        'seen_in_cases': '',
+                        'notes': _cell_text(r.notes),
+                        '_sources': {s.strip() for s in src_tag.split(';') if s.strip()},
+                        '_cases': set(),
+                    }
 
     # 2. Harvest every listed case workbook.
     for folder_arg in case_folders:
@@ -2249,6 +2511,7 @@ def fill_case_from_db(
     overwrite: bool = False,
     include_placeholders: bool = False,
     fill_metal_wheel_zeros: bool = False,
+    fill_metal_wheel_tcs: bool = False,
     variant: str = '',
     dry_run: bool = False,
 ) -> FillReport:
@@ -2259,10 +2522,13 @@ def fill_case_from_db(
     `tc_type` (via DB / Metal Wheel), and keeping `case_tables.write_sheet()`
     styling and Excel dropdowns intact.
 
-    When `fill_metal_wheel_zeros=True`, Ring-4 incompatible elements in a
-    carrier-metal process with one loss destination are automatically filled
-    with `0.0` (recovered flows) and `1.0` (loss flow), explicitly attributed
-    to the UNEP (2013) Metal Wheel.
+    - `fill_metal_wheel_zeros=True`: fills Ring-4 incompatible elements in a
+      carrier-metal process with one loss outlet (`0.0` recovered / `1.0` loss).
+    - `fill_metal_wheel_tcs=True`: fills ALL four UNEP Metal Wheel rings
+      (Rings 1–4) for blank groups in carrier-linked processes using the
+      literature `typical_recovery_min/mode/max` ranges in `metal_wheel.csv`,
+      guaranteeing exact group sum-to-1 conservation (residual slag/dross
+      complement).
     """
     folder = Path(case_folder)
     xlsx = folder / 'input_data' / 'case.xlsx'
@@ -2313,6 +2579,7 @@ def fill_case_from_db(
 
         counts = {'kept': 0, 'filled_L1': 0, 'filled_L2': 0, 'filled_L3': 0,
                   'filled_metal_wheel': 0, 'ambiguous': 0, 'missing': 0}
+        missing_rows: list[tuple[int, str]] = []
 
         for idx, row in df.iterrows():
             existing_val = _cell_text(row.get('value', ''))
@@ -2388,36 +2655,92 @@ def fill_case_from_db(
                 counts['ambiguous'] += 1
                 report.ambiguous.append(label)
             else:
-                # Optional thermodynamic zero-fill for Metal Wheel Ring-4 elements
-                # (oxidised to slag/dross) when a carrier process has one loss outlet.
-                mw_filled = False
-                if fill_metal_wheel_zeros and role.lower() in ('recovered', 'loss'):
-                    csys = infer_carrier_system(
-                        proc_name, tech_name,
-                        keyed_at=meta.get('keyed_at', '') or tgt_layer,
-                        explicit_carrier=meta.get('carrier_system', ''),
-                        rules=rules, metal_wheel=wheel,
-                    )
-                    mw = lookup_metal_wheel(csys, tgt_key, tgt_layer, metal_wheel=wheel, rules=rules)
-                    if mw is not None and _cell_text(mw.get('wheel_ring', '')) == '4_lost_slag_gas':
-                        if role.lower() == 'recovered' or loss_count_by_inflow.get(in_f, 0) == 1:
-                            mw_val = 1.0 if role.lower() == 'loss' else 0.0
-                            df.at[idx, 'value'] = mw_val
-                            df.at[idx, 'value_min'] = mw_val
-                            df.at[idx, 'value_max'] = mw_val
-                            df.at[idx, 'process'] = proc_name
-                            df.at[idx, 'technology'] = tech_name
-                            if 'tc_type' in df.columns:
-                                df.at[idx, 'tc_type'] = 'loss' if role.lower() == 'loss' else 'recovery'
-                            df.at[idx, 'source'] = (
-                                f"[Metal Wheel: {csys}] {mw.get('source', 'UNEP 2013')}: "
-                                f"Ring 4 ({mw.get('fate_phase', 'slag_oxidised')})"
-                            )
-                            counts['filled_metal_wheel'] += 1
-                            mw_filled = True
-                if not mw_filled:
-                    counts['missing'] += 1
-                    report.missing.append(label)
+                missing_rows.append((idx, label))
+
+        # Second pass: Metal Wheel quantitative partitioning for remaining blank
+        # groups (Rings 1-4 when `fill_metal_wheel_tcs=True`, or Ring-4 zeros
+        # only when `fill_metal_wheel_zeros=True`). Group-level assignment keeps
+        # exact sum-to-1 conservation by construction.
+        mw_filled_indices: set[int] = set()
+        if missing_rows and (fill_metal_wheel_tcs or fill_metal_wheel_zeros):
+            group_cols_mw = ['Input_FlowID', 'Input_layer', 'Input_layer_key',
+                             'TC_target_layer', 'TC_target_key']
+            if 'variant' in df.columns:
+                group_cols_mw = group_cols_mw + ['variant']
+            missing_idx_set = {idx for idx, _ in missing_rows}
+            for _, gidx in df.groupby(group_cols_mw, dropna=False).groups.items():
+                g_indices = list(gidx)
+                # Only fill a group when every row in the group is blank (or
+                # being overwritten) so partial manual groups are never disturbed.
+                if not all(i in missing_idx_set for i in g_indices):
+                    continue
+                first_row = df.loc[g_indices[0]]
+                in_f = _cell_text(first_row.get('Input_FlowID', ''))
+                tgt_layer = _cell_text(first_row.get('TC_target_layer', ''))
+                tgt_key_raw = _cell_text(first_row.get('TC_target_key', ''))
+                tgt_key = alias_map.get(tgt_key_raw.lower(), tgt_key_raw)
+                if tgt_key.lower() == 'rest':
+                    continue
+                first_meta = edge_meta.get((in_f, _cell_text(first_row.get('Output_FlowID', ''))), {})
+                proc_name = _cell_text(first_row.get('process', '')) or first_meta.get('process', '')
+                tech_name = _cell_text(first_row.get('technology', '')) or first_meta.get('technology', '')
+                explicit_cs = ''
+                outputs_spec: list[dict] = []
+                for gi in g_indices:
+                    r_g = df.loc[gi]
+                    oflow = _cell_text(r_g.get('Output_FlowID', ''))
+                    m_g = edge_meta.get((in_f, oflow), {})
+                    if not explicit_cs and m_g.get('carrier_system'):
+                        explicit_cs = m_g['carrier_system']
+                    r_role = m_g.get('role', '')
+                    outputs_spec.append({
+                        'output_flow': oflow,
+                        'role': r_role,
+                        'output_stream': canonical_stream_name(oflow, r_role),
+                    })
+                csys = infer_carrier_system(
+                    proc_name, tech_name,
+                    keyed_at=first_meta.get('keyed_at', '') or tgt_layer,
+                    explicit_carrier=explicit_cs, rules=rules, metal_wheel=wheel,
+                )
+                if not csys:
+                    continue
+                part = metal_wheel_group_partition(
+                    csys, tgt_key, tgt_layer, outputs_spec,
+                    process=proc_name, technology=tech_name,
+                    keyed_at=first_meta.get('keyed_at', '') or tgt_layer,
+                    include_rings_1_to_3=bool(fill_metal_wheel_tcs),
+                    use_residual_label=('is_residual' in df.columns),
+                    metal_wheel=wheel, rules=rules,
+                )
+                if part is None:
+                    continue
+                for gi in g_indices:
+                    oflow = _cell_text(df.at[gi, 'Output_FlowID'])
+                    spec = part.get(oflow)
+                    if spec is None:
+                        continue
+                    df.at[gi, 'value'] = spec['value']
+                    df.at[gi, 'value_min'] = spec['value_min']
+                    df.at[gi, 'value_max'] = spec['value_max']
+                    df.at[gi, 'process'] = proc_name
+                    df.at[gi, 'technology'] = tech_name
+                    if 'tc_type' in df.columns:
+                        df.at[gi, 'tc_type'] = spec['tc_type']
+                    if 'is_residual' in df.columns:
+                        df.at[gi, 'is_residual'] = spec['is_residual']
+                    if 'source_origin' in df.columns:
+                        df.at[gi, 'source_origin'] = spec['source_origin']
+                    if 'estimation_method' in df.columns:
+                        df.at[gi, 'estimation_method'] = spec['estimation_method']
+                    df.at[gi, 'source'] = spec['source']
+                    mw_filled_indices.add(gi)
+                    counts['filled_metal_wheel'] += 1
+
+        for idx, label in missing_rows:
+            if idx not in mw_filled_indices:
+                counts['missing'] += 1
+                report.missing.append(label)
 
         # Check group sum-to-1 on filled numeric groups (tolerance 1e-6).
         group_cols = ['Input_FlowID', 'Input_layer', 'Input_layer_key', 'TC_target_layer', 'TC_target_key']
@@ -2437,14 +2760,18 @@ def fill_case_from_db(
         updated_sheets[sheet_name] = df
 
     if not dry_run and updated_sheets:
+        from src.sampling import AUTO_BOUND_LABEL, is_auto_bound
         num_cols = {'value_min', 'value', 'value_max'}
         for sheet_name, df in updated_sheets.items():
             out_df = df.copy()
             for col in num_cols:
                 if col in out_df.columns:
-                    out_df[col] = out_df[col].map(
-                        lambda v: '' if _to_float(v) is None else _to_float(v)
-                    )
+                    def _fmt_num_or_auto(v, _col=col):
+                        if _col in ('value_min', 'value_max') and is_auto_bound(v):
+                            return AUTO_BOUND_LABEL
+                        f = _to_float(v)
+                        return '' if f is None else f
+                    out_df[col] = out_df[col].map(_fmt_num_or_auto)
             dropdowns, widths = _tc_dropdowns_and_widths(out_df, processes)
             case_tables.write_sheet(
                 str(folder), sheet_name, out_df,

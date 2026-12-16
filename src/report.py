@@ -22,6 +22,9 @@ THE SHEETS
                    with the 95% interval and how far deterministic sits from mean
     Material fate  complete terminal fate per resource (separately recovered,
                    retained in alloy, total circular, handed off, lost)
+    Metal Wheel    metallurgical carrier-system partitioning across UNEP (2013)
+                   Metal Wheel rings (Rings 1–4), tramp-element alerts, and
+                   comparison against literature typical ranges
     Contributions  which terminal flows contributed to each recovered total,
                    tagged by tc_type (recovery vs retention)
     By flow        where the mass ended up, per flow and year
@@ -45,7 +48,11 @@ LAYERS = ['Layer 1', 'Layer 2', 'Layer 3', 'Layer 4']
 # Column widths that make the sheets readable without hand-fitting every time.
 WIDTHS = {'Year': 8, 'Stock/Flow ID': 24, 'Layer 1': 10, 'Layer 2': 12,
           'Layer 3': 16, 'Layer 4': 10, 'element': 10, 'flow': 24,
-          'source': 70, 'setting': 30, 'value': 46}
+          'source': 70, 'setting': 30, 'value': 46,
+          'carrier system': 18, 'process': 28, 'input flow': 20,
+          'output flow': 20, 'display name': 28, 'metal wheel element': 18,
+          'wheel ring': 24, 'fate phase': 24, 'mw typical %': 20,
+          'mw status': 20}
 
 
 def terminal_flows(tcs: pd.DataFrame) -> set[str]:
@@ -526,6 +533,283 @@ def material_fate(summary: pd.DataFrame, tcs: pd.DataFrame, case: str) -> pd.Dat
     return out.drop(columns=['_rank', '_group']).reset_index(drop=True)
 
 
+def _carrier_edges(
+    tcs: pd.DataFrame,
+    case: str,
+    wheel: pd.DataFrame,
+    rules: pd.DataFrame,
+    *,
+    local_db=None,
+) -> list[dict]:
+    """
+    Resolve every metallurgical carrier-linked `(Input_FlowID, Output_FlowID)`
+    edge in `case` (with `role in ('recovered', 'loss')`), combining the case's
+    `processes` sheet, `processes.csv` (`carrier_system`), and zero-hardcoding
+    carrier inference.
+    """
+    from src import case_tables
+    from src.recovery_db import (
+        DEFAULT_DB_DIR,
+        PROCESS_COLUMNS,
+        _merge_overlay,
+        _read_table_csv_or_xlsx,
+        _resolve_local_db,
+        canonical_process_id,
+        infer_carrier_system,
+    )
+    from src.rest import flow_roles
+
+    if wheel is None or wheel.empty:
+        return []
+
+    proc_db = _read_table_csv_or_xlsx(DEFAULT_DB_DIR, 'processes.csv', 'processes', PROCESS_COLUMNS)
+    local_path = _resolve_local_db(local_db)
+    if local_path is not None:
+        loc_p = _read_table_csv_or_xlsx(local_path, 'processes.csv', 'processes', PROCESS_COLUMNS)
+        proc_db = _merge_overlay(proc_db, loc_p, ['process_id'])
+    db_carrier_by_pid = {
+        str(r.process_id).strip(): str(r.carrier_system).strip()
+        for r in proc_db.itertuples(index=False) if str(r.carrier_system).strip()
+    }
+
+    raw_edges: list[dict] = []
+    if case and case_tables.exists(case, 'processes'):
+        try:
+            procs = case_tables.read(case, 'processes')
+            for _, prow in procs.iterrows():
+                in_f = str(prow.get('Input_FlowID', '')).strip()
+                out_f = str(prow.get('Output_FlowID', '')).strip()
+                if not in_f or not out_f:
+                    continue
+                raw_edges.append({
+                    'input_flow': in_f,
+                    'output_flow': out_f,
+                    'process': str(prow.get('process', '')).strip(),
+                    'technology': str(prow.get('technology', '')).strip(),
+                    'role': str(prow.get('role', '')).strip().lower(),
+                    'keyed_at': str(prow.get('keyed_at', '')).strip(),
+                    'carrier_system': str(prow.get('carrier_system', '')).strip(),
+                })
+        except Exception:
+            raw_edges = []
+
+    if not raw_edges and tcs is not None and not tcs.empty:
+        roles = flow_roles(case) if case else {}
+        seen_e: set[tuple[str, str]] = set()
+        for _, row in tcs.iterrows():
+            in_f = str(row.get('Input_FlowID', '')).strip()
+            out_f = str(row.get('Output_FlowID', '')).strip()
+            if not in_f or not out_f or (in_f, out_f) in seen_e:
+                continue
+            seen_e.add((in_f, out_f))
+            role = roles.get(out_f, 'loss' if 'loss' in out_f.lower() else 'recovered')
+            raw_edges.append({
+                'input_flow': in_f,
+                'output_flow': out_f,
+                'process': str(row.get('process', '')).strip(),
+                'technology': str(row.get('technology', '')).strip(),
+                'role': role.lower(),
+                'keyed_at': str(row.get('TC_target_layer', '')).strip(),
+                'carrier_system': '',
+            })
+
+    out_edges: list[dict] = []
+    for e in raw_edges:
+        if e['role'] not in ('recovered', 'loss'):
+            continue
+        pid = canonical_process_id(e['process'], e['technology'])
+        explicit_cs = e['carrier_system'] or db_carrier_by_pid.get(pid, '')
+        csys = infer_carrier_system(
+            e['process'], e['technology'],
+            keyed_at=e['keyed_at'],
+            explicit_carrier=explicit_cs,
+            rules=rules, metal_wheel=wheel,
+        )
+        if not csys:
+            continue
+        rec = dict(e)
+        rec['carrier_system'] = csys
+        out_edges.append(rec)
+    return out_edges
+
+
+def metal_wheel_report(
+    summary: pd.DataFrame,
+    tcs: pd.DataFrame,
+    case: str,
+    run=None,
+) -> pd.DataFrame:
+    """
+    Metallurgical carrier-system audit across UNEP (2013) Metal Wheel rings.
+
+    Reports one row per `(Year, carrier system, input flow, output flow, resource)`
+    with entering mass, leaving mass (exact per-draw p2.5 / p97.5 when `run` is
+    supplied), effective transfer %, UNEP Metal Wheel ring/fate/tramp metadata,
+    literature typical range, and thermodynamic alignment status.
+    """
+    from src.recovery_db import (
+        METAL_WHEEL_RING_LABELS,
+        lookup_metal_wheel,
+        metal_wheel_typical_range,
+        translate,
+    )
+
+    cols = [
+        'Year', 'carrier system', 'process', 'input flow', 'output flow',
+        'resource', 'display name', 'metal wheel element', 'wheel ring',
+        'fate phase', 'tc type', 'tramp risk', 'input mass', 'output mass',
+        'p2.5', 'p97.5', 'effective tc %', 'mw typical %', 'mw status',
+    ]
+    if summary is None or summary.empty or tcs is None or tcs.empty:
+        return pd.DataFrame(columns=cols)
+
+    local_db = _case_local_db(case)
+    tc_type_map, flow_meta, wheel, rules = _resolve_tc_type_map(tcs, case, local_db=local_db)
+    edges = _carrier_edges(tcs, case, wheel, rules, local_db=local_db)
+    if not edges:
+        return pd.DataFrame(columns=cols)
+
+    relevant_flows = {e['input_flow'] for e in edges} | {e['output_flow'] for e in edges}
+    frame = _leaf_rows(summary[summary['Stock/Flow ID'].isin(relevant_flows)].copy())
+    if frame.empty:
+        return pd.DataFrame(columns=cols)
+    frame['resource'] = resource_of(frame)
+    frame = frame[(frame['resource'] != '') & (frame['resource'].str.lower() != 'rest')].copy()
+    if frame.empty:
+        return pd.DataFrame(columns=cols)
+    if 'Year' not in frame.columns or frame['Year'].isna().all():
+        frame['Year'] = ''
+    else:
+        frame['Year'] = frame['Year'].astype(str)
+
+    # Exact per-draw index for output flow percentiles when `run` is supplied.
+    draws = None
+    draw_pos: dict[tuple[str, str, str], np.ndarray] = {}
+    if (run is not None and getattr(run, 'values', None) is not None
+            and len(run.values) and hasattr(run, 'keys')
+            and len(run.keys) == len(run.values)):
+        draws = run.values
+        rk = run.keys.copy()
+        rk['__pos'] = np.arange(len(rk))
+        rk = rk[rk['Stock/Flow ID'].isin(relevant_flows)]
+        rk = _leaf_rows(rk)
+        rk['__res'] = resource_of(rk)
+        rk['__yr'] = rk['Year'].fillna('').astype(str) if 'Year' in rk.columns else ''
+        for (yr_k, fl_k, res_k), grp_k in rk.groupby(['__yr', 'Stock/Flow ID', '__res'], sort=False):
+            draw_pos[(str(yr_k), str(fl_k), str(res_k))] = grp_k['__pos'].to_numpy(dtype=int)
+
+    # Aggregate entering and leaving means by `(Year, flow, resource)`.
+    agg = frame.groupby(['Year', 'Stock/Flow ID', 'resource'], dropna=False)['mean'].sum()
+    in_means: dict[tuple[str, str, str], float] = {
+        (str(y), str(f), str(r)): float(v)
+        for (y, f, r), v in agg.items()
+    }
+    single_p = {}
+    for (y, f, r), grp in frame.groupby(['Year', 'Stock/Flow ID', 'resource'], dropna=False):
+        if len(grp) == 1:
+            single_p[(str(y), str(f), str(r))] = (
+                float(grp['p2_5'].iloc[0]) if 'p2_5' in grp.columns else np.nan,
+                float(grp['p97_5'].iloc[0]) if 'p97_5' in grp.columns else np.nan,
+            )
+
+    years = sorted({str(y) for y in frame['Year'].unique()})
+    ring_order = {
+        '1_carrier': 1, '2_dissolve_alloy': 2, '2_dissolve_refinable': 3,
+        '3_byproduct_dust_slag': 4, '4_lost_slag_gas': 5, '': 9,
+    }
+
+    rows = []
+    for edge in edges:
+        in_f = edge['input_flow']
+        out_f = edge['output_flow']
+        csys = edge['carrier_system']
+        role = edge['role']
+        proc_disp = translate(edge['process'], scope='process', local_db=local_db) if edge['process'] else ''
+        for yr in years:
+            # Find all resources entering `in_f` in `yr` with meaningful mass.
+            entering_res = [
+                (r, m) for (y_k, f_k, r), m in in_means.items()
+                if y_k == yr and f_k == in_f and m > 1e-9
+            ]
+            for res, in_m in entering_res:
+                out_m = in_means.get((yr, out_f, res), 0.0)
+                if draws is not None and (yr, out_f, res) in draw_pos:
+                    tot_d = draws[draw_pos[(yr, out_f, res)]].sum(axis=0)
+                    p_lo, p_hi = np.percentile(tot_d, [2.5, 97.5])
+                elif (yr, out_f, res) in single_p:
+                    p_lo, p_hi = single_p[(yr, out_f, res)]
+                elif out_m == 0.0:
+                    p_lo, p_hi = 0.0, 0.0
+                else:
+                    p_lo, p_hi = np.nan, np.nan
+
+                mw = lookup_metal_wheel(csys, res, '', metal_wheel=wheel, rules=rules)
+                ring_raw = str(mw.get('wheel_ring', '')).strip() if mw else ''
+                ring_lbl = METAL_WHEEL_RING_LABELS.get(ring_raw, ring_raw or 'Unmapped')
+                mw_elem = str(mw.get('element', '')).strip() if mw else ''
+                phase = str(mw.get('fate_phase', '')).strip() if mw else ''
+                tramp = str(mw.get('tramp_risk', 'none')).strip().lower() if mw else 'none'
+                default_tt = str(mw.get('default_tc_type', '')).strip().lower() if mw else ''
+                tc_t = ('loss' if role == 'loss'
+                        else _tc_type_for_row(out_f, res, tc_type_map, flow_meta, wheel, rules))
+                eff_pct = (100.0 * out_m / in_m) if in_m > 0 else np.nan
+                rng = metal_wheel_typical_range(mw)
+                if rng is None:
+                    typ_txt = ''
+                elif role == 'loss':
+                    typ_txt = f'{(1.0 - rng[1]) * 100:.1f}% [{(1.0 - rng[2]) * 100:.0f}–{(1.0 - rng[0]) * 100:.0f}%]'
+                else:
+                    typ_txt = f'{rng[1] * 100:.1f}% [{rng[0] * 100:.0f}–{rng[2] * 100:.0f}%]'
+
+                if mw is None:
+                    status = 'unmapped'
+                elif role == 'recovered' and ring_raw == '4_lost_slag_gas' and eff_pct > 0.1:
+                    status = 'ring 4 violation'
+                elif role == 'recovered' and tramp == 'high' and tc_t == 'retention' and eff_pct > 0.1:
+                    status = 'tramp element'
+                elif role == 'recovered' and tc_t == 'recovery' and default_tt == 'retention' and eff_pct > 0.1:
+                    status = 'retention mismatch'
+                elif rng is not None and role == 'recovered' and eff_pct > 0.1:
+                    if eff_pct < rng[0] * 100.0 - 0.5:
+                        status = 'below typical'
+                    elif eff_pct > rng[2] * 100.0 + 0.5:
+                        status = 'above typical'
+                    else:
+                        status = 'aligned'
+                else:
+                    status = 'aligned'
+
+                rows.append({
+                    '_rord': ring_order.get(ring_raw, 9),
+                    'Year': yr,
+                    'carrier system': csys,
+                    'process': proc_disp or edge['process'],
+                    'input flow': in_f,
+                    'output flow': out_f,
+                    'resource': res,
+                    'display name': translate(res, local_db=local_db),
+                    'metal wheel element': mw_elem,
+                    'wheel ring': ring_lbl,
+                    'fate phase': phase,
+                    'tc type': tc_t,
+                    'tramp risk': tramp,
+                    'input mass': in_m,
+                    'output mass': out_m,
+                    'p2.5': float(p_lo) if np.isfinite(p_lo) else np.nan,
+                    'p97.5': float(p_hi) if np.isfinite(p_hi) else np.nan,
+                    'effective tc %': eff_pct,
+                    'mw typical %': typ_txt,
+                    'mw status': status,
+                })
+    if not rows:
+        return pd.DataFrame(columns=cols)
+    out = pd.DataFrame(rows).sort_values(
+        ['carrier system', 'Year', '_rord', 'input mass', 'resource', 'output flow'],
+        ascending=[True, True, True, False, True, True],
+    )
+    return out.drop(columns=['_rord']).reset_index(drop=True)
+
+
 def contributions(summary: pd.DataFrame, tcs: pd.DataFrame, case: str,
                   run=None) -> pd.DataFrame:
     """
@@ -664,10 +948,15 @@ def write(path: str, params, run, summary: pd.DataFrame, tcs: pd.DataFrame,
     from src.sensitivity import gsa_for_run
 
     active_case = case or params.run.data_folder
+    mw_sheet = metal_wheel_report(summary, tcs, active_case, run=run)
     sheets = {
         'Overview': overview(params, run, case=active_case),
         'Recovered': recovered(summary, tcs, active_case, run=run),
         'Material fate': material_fate(summary, tcs, active_case),
+    }
+    if not mw_sheet.empty:
+        sheets['Metal Wheel'] = mw_sheet
+    sheets.update({
         'Contributions': contributions(summary, tcs, active_case),
         'Sensitivity (GSA)': gsa_for_run(run, case=active_case),
         'By flow': by_flow(summary, run=run),
@@ -675,7 +964,7 @@ def write(path: str, params, run, summary: pd.DataFrame, tcs: pd.DataFrame,
         'Distribution': drop_unused_layers(summary),
         'Coefficients': tcs,
         'Composition': drop_unused_layers(composition),
-    }
+    })
 
     with pd.ExcelWriter(path, engine='openpyxl') as writer:
         for name, frame in sheets.items():

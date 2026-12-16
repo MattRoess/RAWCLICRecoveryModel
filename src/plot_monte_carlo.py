@@ -2776,11 +2776,453 @@ def figure_material_fate(run, theme: str, unit: str, max_rows: int = 22):
     return figure
 
 
+def _wheel_ring_bucket(ring_raw: str) -> int:
+    """Map `metal_wheel.csv` `wheel_ring` string to concentric ring number 1..4."""
+    r = str(ring_raw or '').strip()
+    if r.startswith('1_'):
+        return 1
+    if r.startswith('2_'):
+        return 2
+    if r.startswith('3_'):
+        return 3
+    return 4
+
+
+def _carrier_display_title(csys: str, wheel_sub: pd.DataFrame, local_db=None) -> tuple[str, str]:
+    """
+    Derive `(panel_heading, hub_symbol)` purely from `metal_wheel.csv` and
+    `translations.csv` (zero hardcoded carrier names).
+    """
+    from src.recovery_db import humanize_name, translate
+
+    c_res = (str(wheel_sub['carrier_resource'].iloc[0]).strip()
+             if not wheel_sub.empty and 'carrier_resource' in wheel_sub.columns else '')
+    ring1 = wheel_sub[wheel_sub['wheel_ring'].astype(str).str.startswith('1_')]
+    if len(ring1) == 1:
+        hub_sym = str(ring1['element'].iloc[0]).strip()
+    elif len(ring1) > 1:
+        hub_sym = str(csys).split('_')[0]
+    else:
+        hub_sym = translate(c_res, local_db=local_db) if c_res else humanize_name(csys)
+        if len(hub_sym) > 8:
+            hub_sym = str(csys).split('_')[0]
+
+    res_label = translate(c_res, local_db=local_db) if c_res else humanize_name(csys)
+    if res_label:
+        res_label = res_label[0].upper() + res_label[1:]
+    if hub_sym and hub_sym.lower() != res_label.lower() and len(hub_sym) <= 4:
+        heading = f'{res_label} ({hub_sym} carrier)'
+    else:
+        heading = humanize_name(csys)
+    return heading, hub_sym or res_label[:3]
+
+
+def figure_metal_wheel(run, theme: str, unit: str, max_wheels: int = 6):
+    """
+    Radial UNEP (2013) Metal Wheel diagram for every active metallurgical
+    carrier system in the run (latest modelled year).
+
+    Concentric rings show Ring 1 (Carrier metal), Ring 2 (Dissolved in alloy /
+    refinable), Ring 3 (Separable byproduct), and Ring 4 (Lost to slag/dross/gas).
+    Boxed badges highlight simulated circular yields from this run; muted
+    symbols show UNEP reference elements for thermodynamic context; `*` marks
+    high tramp-element risk. Returns `None` when the case has no carrier-linked
+    metallurgical stages.
+    """
+    import math
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Circle, Patch
+
+    from src.recovery_db import lookup_metal_wheel, translate
+    from src.report import (
+        _carrier_edges,
+        _case_local_db,
+        _leaf_rows,
+        _resolve_tc_type_map,
+        _tc_type_for_row,
+        resource_of,
+    )
+
+    keys = run.keys
+    if keys is None or keys.empty or run.values.size == 0:
+        return None
+    case = getattr(run, 'case', '') or ''
+    local_db = _case_local_db(case)
+    tc_type_map, flow_meta, wheel, rules = _resolve_tc_type_map(
+        run.tcs, case, local_db=local_db,
+    )
+    edges = _carrier_edges(run.tcs, case, wheel, rules, local_db=local_db)
+    if not edges or wheel.empty:
+        return None
+
+    has_year = 'Year' in keys.columns and (keys['Year'].fillna('').astype(str) != '').any()
+    if has_year:
+        years = sorted({str(y) for y in keys['Year'].unique() if str(y).strip()})
+        target_year = years[-1]
+        yr_mask = keys['Year'].astype(str).to_numpy() == target_year
+    else:
+        target_year = ''
+        yr_mask = np.ones(len(keys), dtype=bool)
+
+    rel_flows = {e['input_flow'] for e in edges} | {e['output_flow'] for e in edges}
+    sub_mask = yr_mask & keys['Stock/Flow ID'].isin(rel_flows).to_numpy()
+    sub_df = keys.loc[sub_mask].copy()
+    if sub_df.empty:
+        return None
+    sub_df['__mean'] = run.values[sub_mask].mean(axis=1)
+    leaves = _leaf_rows(sub_df)
+    if leaves.empty:
+        return None
+    leaves['__res'] = resource_of(leaves)
+    leaves = leaves[(leaves['__res'] != '') & (leaves['__res'].str.lower() != 'rest')].copy()
+    if leaves.empty:
+        return None
+
+    flow_res_mean: dict[tuple[str, str], float] = {
+        (str(f), str(r)): float(v)
+        for (f, r), v in leaves.groupby(['Stock/Flow ID', '__res'], sort=False)['__mean'].sum().items()
+    }
+
+    # Group edges per carrier_system and aggregate simulated metrics by resolved element.
+    by_carrier: dict[str, dict] = {}
+    for e in edges:
+        csys = e['carrier_system']
+        bucket = by_carrier.setdefault(csys, {
+            'in_flows': set(), 'rec_flows': set(), 'loss_flows': set(), 'procs': [],
+        })
+        bucket['in_flows'].add(e['input_flow'])
+        if e['role'] == 'recovered':
+            bucket['rec_flows'].add(e['output_flow'])
+        else:
+            bucket['loss_flows'].add(e['output_flow'])
+        proc_lbl = translate(e['process'], scope='process', local_db=local_db) if e['process'] else ''
+        if proc_lbl and proc_lbl not in bucket['procs']:
+            bucket['procs'].append(proc_lbl)
+
+    wheel_panels: list[dict] = []
+    for csys, meta in by_carrier.items():
+        # Collect every resource entering this carrier system in target_year.
+        entering_by_res: dict[str, float] = {}
+        for in_f in meta['in_flows']:
+            for (f_k, r_k), val in flow_res_mean.items():
+                if f_k == in_f and val > 1e-9:
+                    entering_by_res[r_k] = entering_by_res.get(r_k, 0.0) + val
+        total_in = sum(entering_by_res.values())
+        if total_in <= 1e-9:
+            continue
+
+        elem_stats: dict[str, dict] = {}
+        total_circ = 0.0
+        total_lost = 0.0
+        for res, in_m in entering_by_res.items():
+            rec_m = 0.0
+            ret_m = 0.0
+            for rf in meta['rec_flows']:
+                v = flow_res_mean.get((rf, res), 0.0)
+                if v <= 0.0:
+                    continue
+                tt = _tc_type_for_row(rf, res, tc_type_map, flow_meta, wheel, rules)
+                if tt == 'retention':
+                    ret_m += v
+                else:
+                    rec_m += v
+            loss_m = sum(flow_res_mean.get((lf, res), 0.0) for lf in meta['loss_flows'])
+            total_circ += (rec_m + ret_m)
+            total_lost += loss_m
+
+            mw = lookup_metal_wheel(csys, res, '', metal_wheel=wheel, rules=rules)
+            if mw is None:
+                continue
+            mw_elem = str(mw.get('element', '')).strip()
+            ring_num = _wheel_ring_bucket(str(mw.get('wheel_ring', '')))
+            tramp = str(mw.get('tramp_risk', 'none')).strip().lower()
+            es = elem_stats.setdefault(mw_elem, {
+                'element': mw_elem,
+                'ring': ring_num,
+                'tramp': tramp,
+                'in_mass': 0.0,
+                'circ_mass': 0.0,
+                'lost_mass': 0.0,
+                'grades': set(),
+            })
+            es['in_mass'] += in_m
+            es['circ_mass'] += (rec_m + ret_m)
+            es['lost_mass'] += loss_m
+            es['grades'].add(res)
+
+        wheel_sub = wheel[wheel['carrier_system'].str.lower() == csys.lower()]
+        heading, hub_sym = _carrier_display_title(csys, wheel_sub, local_db=local_db)
+        wheel_panels.append({
+            'carrier_system': csys,
+            'heading': heading,
+            'hub_sym': hub_sym,
+            'proc_name': meta['procs'][0] if meta['procs'] else heading,
+            'total_in': total_in,
+            'circ_pct': (100.0 * total_circ / total_in) if total_in > 0 else 0.0,
+            'lost_pct': (100.0 * total_lost / total_in) if total_in > 0 else 0.0,
+            'elem_stats': elem_stats,
+            'wheel_sub': wheel_sub,
+        })
+
+    if not wheel_panels:
+        return None
+
+    wheel_panels.sort(key=lambda w: (-w['total_in'], w['carrier_system']))
+    trimmed = max(0, len(wheel_panels) - max_wheels)
+    wheel_panels = wheel_panels[:max_wheels]
+
+    n_panels = len(wheel_panels)
+    ncols = min(n_panels, 3)
+    nrows = (n_panels + ncols - 1) // ncols
+    width_px = 760 if ncols == 1 else (1040 if ncols == 2 else 1300)
+    height_px = 610 if nrows == 1 else 960
+
+    colours = THEMES[theme]
+    dpi = 96
+    figure, axes = plt.subplots(
+        nrows, ncols,
+        figsize=(width_px / dpi, height_px / dpi),
+        dpi=dpi,
+        squeeze=False,
+    )
+    figure.patch.set_facecolor(colours['bg'])
+
+    # CVD-safe ring fills (verified >= 21 normal ΔE and >= 10.5 protan/deutan/tritan ΔE)
+    # with high-contrast borders and >= 4.5:1 text contrast on every ring.
+    if theme == 'dark':
+        ring_fill = {1: '#183E63', 2: '#156A58', 3: '#836214', 4: '#6F243C'}
+        ring_edge = {1: '#60A5FA', 2: '#34D399', 3: '#FBBF24', 4: '#F87171'}
+        badge_bg = '#0D1117'
+        ref_color = '#FFFFFF'
+        tramp_ref_color = '#FFD6D6'
+        ring_tag_color = '#FFFFFF'
+    else:
+        ring_fill = {1: '#E3F1FD', 2: '#72C5B4', 3: '#FFE18C', 4: '#C4748E'}
+        ring_edge = {1: '#005EA2', 2: '#005A47', 3: '#8A5A00', 4: '#7A1C3A'}
+        badge_bg = '#FFFFFF'
+        ref_color = '#1B1F23'
+        tramp_ref_color = '#6B0F1A'
+        ring_tag_color = '#1B1F23'
+
+    radii = {1: 0.33, 2: 0.57, 3: 0.79, 4: 1.00}
+    r_mid = {2: 0.450, 3: 0.680, 4: 0.895}
+    ring_caps = {2: 4, 3: 4, 4: 5}
+    # Deliberately staggered per-ring angular layouts:
+    #   - 90° is always kept clear for the R2/R3/R4 ring labels.
+    #   - Ring 2 sits on diagonals (±45°, ±135°); Ring 3 sits on horizontal/bottom
+    #     axes (180°, -90°, 0°); Ring 4 sits on outer off-cardinal arcs so wide
+    #     simulated badges in adjacent rings never overlap horizontally or vertically.
+    ring_angles = {
+        2: {
+            1: [-90.0],
+            2: [140.0, -40.0],
+            3: [135.0, -90.0, 45.0],
+            4: [136.0, 224.0, -44.0, 44.0],
+        },
+        3: {
+            1: [180.0],
+            2: [180.0, 0.0],
+            3: [180.0, -90.0, 0.0],
+            4: [176.0, 240.0, -60.0, 4.0],
+        },
+        4: {
+            1: [-90.0],
+            2: [150.0, -30.0],
+            3: [152.0, -90.0, 28.0],
+            4: [145.0, 215.0, -35.0, 35.0],
+            5: [144.0, 206.0, -90.0, -26.0, 36.0],
+        },
+    }
+
+    has_outer_badges = False
+    flat_axes = axes.ravel()
+    for ax_i, ax in enumerate(flat_axes):
+        ax.set_facecolor(colours['bg'])
+        ax.axis('off')
+        if ax_i >= n_panels:
+            continue
+
+        wp = wheel_panels[ax_i]
+        ax.set_xlim(-1.14, 1.14)
+        ax.set_ylim(-1.34, 1.15)
+        ax.set_aspect('equal', adjustable='box')
+
+        # Draw concentric rings outer -> inner.
+        for r_idx in (4, 3, 2, 1):
+            lw = 1.6 if r_idx == 1 else 1.15
+            circle = Circle(
+                (0.0, 0.0), radii[r_idx],
+                facecolor=ring_fill[r_idx], edgecolor=ring_edge[r_idx],
+                linewidth=lw, zorder=10 - r_idx,
+            )
+            ax.add_patch(circle)
+
+        # Subtle ring tags R2, R3, R4 at top vertical axis (90°).
+        for r_idx in (2, 3, 4):
+            ax.text(
+                0.0, r_mid[r_idx], f'R{r_idx}',
+                ha='center', va='center', fontsize=9.0,
+                color=ring_tag_color, zorder=15,
+            )
+
+        # Center Hub (Ring 1): carrier symbol, simulated yield %, total entering mass.
+        r1_elems = [es for es in wp['elem_stats'].values() if es['ring'] == 1]
+        if r1_elems:
+            r1_in = sum(es['in_mass'] for es in r1_elems)
+            r1_circ = sum(es['circ_mass'] for es in r1_elems)
+            hub_pct = (100.0 * r1_circ / r1_in) if r1_in > 0 else wp['circ_pct']
+        else:
+            hub_pct = wp['circ_pct']
+
+        hub_text = f"{wp['hub_sym']}\n{hub_pct:.1f}%\n{readable(wp['total_in'], unit)}"
+        ax.text(
+            0.0, 0.0, hub_text,
+            ha='center', va='center', fontsize=9.8, linespacing=1.35,
+            color=colours['title'], zorder=20,
+        )
+
+        # Populate Rings 2, 3, 4: simulated elements first (boxed), then UNEP reference symbols.
+        wsub = wp['wheel_sub']
+        active_tramps: list[str] = []
+        for r_idx in (2, 3, 4):
+            sim_items = sorted(
+                [es for es in wp['elem_stats'].values() if es['ring'] == r_idx],
+                key=lambda d: (-d['in_mass'], d['element']),
+            )
+            for es in sim_items:
+                if es['tramp'] == 'high' and es['circ_mass'] > 1e-9:
+                    active_tramps.append(es['element'])
+
+            cap = ring_caps[r_idx]
+            shown: list[dict] = []
+            sim_seen: set[str] = set()
+            for es in sim_items[:cap]:
+                sim_seen.add(es['element'])
+                pct = (100.0 * es['circ_mass'] / es['in_mass']) if es['in_mass'] > 0 else 0.0
+                has_outer_badges = True
+                if r_idx == 4 and pct < 0.5:
+                    lbl = f"{es['element']} lost"
+                else:
+                    lbl = f"{es['element']} {pct:.0f}%{'*' if es['tramp'] == 'high' else ''}"
+                shown.append({
+                    'label': lbl,
+                    'simulated': True,
+                    'tramp_high': es['tramp'] == 'high',
+                })
+
+            if len(shown) < cap and not wsub.empty:
+                ring_rows = wsub[wsub['wheel_ring'].map(_wheel_ring_bucket) == r_idx]
+                if not ring_rows.empty:
+                    # Preserve curated metal_wheel.csv order while balancing
+                    # alloying elements and top high-tramp elements in Ring 2.
+                    high_tramp_rows = [
+                        rr for _, rr in ring_rows.iterrows()
+                        if str(rr.get('tramp_risk', '')).strip().lower() == 'high'
+                    ]
+                    other_rows = [
+                        rr for _, rr in ring_rows.iterrows()
+                        if str(rr.get('tramp_risk', '')).strip().lower() != 'high'
+                    ]
+                    if r_idx == 2 and high_tramp_rows and other_rows:
+                        ordered_refs = other_rows[:2] + high_tramp_rows[:2] + other_rows[2:] + high_tramp_rows[2:]
+                    else:
+                        ordered_refs = list(other_rows) + list(high_tramp_rows)
+                    for rr in ordered_refs:
+                        el = str(rr['element']).strip()
+                        if not el or el in sim_seen:
+                            continue
+                        sim_seen.add(el)
+                        is_tramp = str(rr.get('tramp_risk', '')).strip().lower() == 'high'
+                        shown.append({
+                            'label': f"{el}{'*' if is_tramp else ''}",
+                            'simulated': False,
+                            'tramp_high': is_tramp,
+                        })
+                        if len(shown) >= cap:
+                            break
+
+            if not shown:
+                continue
+            angles = ring_angles[r_idx][len(shown)]
+            rad = r_mid[r_idx]
+            for item, deg in zip(shown, angles):
+                ang = math.radians(deg)
+                x = rad * math.cos(ang)
+                y = rad * math.sin(ang)
+                if item['simulated']:
+                    edge_c = ring_edge[4] if item['tramp_high'] else ring_edge[r_idx]
+                    ax.text(
+                        x, y, item['label'],
+                        ha='center', va='center', fontsize=9.0,
+                        color=colours['title'], zorder=22,
+                        bbox=dict(
+                            boxstyle='round,pad=0.18',
+                            facecolor=badge_bg,
+                            edgecolor=edge_c,
+                            linewidth=1.5 if item['tramp_high'] else 1.2,
+                        ),
+                    )
+                else:
+                    ax.text(
+                        x, y, item['label'],
+                        ha='center', va='center', fontsize=9.0,
+                        color=tramp_ref_color if item['tramp_high'] else ref_color,
+                        zorder=18,
+                    )
+
+        # Panel heading above wheel + process/fate summary caption below wheel.
+        ax.text(0.0, 1.09, wp['heading'], ha='center', va='center',
+                fontsize=10.5, color=colours['title'])
+        proc_short = wp['proc_name'] if len(wp['proc_name']) <= 34 else wp['proc_name'][:32].rstrip() + '…'
+        tramp_note = f" · Tramp: {', '.join(sorted(set(active_tramps)))}" if active_tramps else ''
+        footer_text = f"{proc_short}\nCircular: {wp['circ_pct']:.1f}% · Lost: {wp['lost_pct']:.1f}%{tramp_note}"
+        ax.text(
+            0.0, -1.19, footer_text,
+            ha='center', va='center', fontsize=9.0, linespacing=1.40,
+            color=colours['node'],
+        )
+
+    handles = [
+        Patch(facecolor=ring_fill[1], edgecolor=ring_edge[1], linewidth=1.2, label='R1 Carrier metal'),
+        Patch(facecolor=ring_fill[2], edgecolor=ring_edge[2], linewidth=1.2, label='R2 Alloy / refinable'),
+        Patch(facecolor=ring_fill[3], edgecolor=ring_edge[3], linewidth=1.2, label='R3 Byproduct'),
+        Patch(facecolor=ring_fill[4], edgecolor=ring_edge[4], linewidth=1.2, label='R4 Lost (slag / gas)'),
+    ]
+    if has_outer_badges:
+        handles.append(Patch(facecolor=badge_bg, edgecolor=colours['title'],
+                             linewidth=1.3, label='Boxed = simulated %'))
+    bottom = max(0.11, 66.0 / height_px)
+    figure.legend(
+        handles=handles, loc='lower center', ncol=min(5, len(handles)),
+        frameon=False, fontsize=9.2, labelcolor=colours['node'],
+        bbox_to_anchor=(0.50, 0.015),
+    )
+
+    yr_txt = f' ({target_year})' if target_year else ''
+    trim_txt = f' — top {n_panels} of {n_panels + trimmed}' if trimmed else ''
+    sub_txt = (
+        'Concentric rings follow UNEP (2013) thermodynamic partitioning (R1–R4). '
+        'Hubs show simulated carrier yield and entering mass; '
+        + ('boxed badges show simulated elements in R2–R4; ' if has_outer_badges else '')
+        + 'muted symbols show UNEP reference context (* = high tramp risk).'
+    )
+    header(
+        figure,
+        f'UNEP Metal Wheel fate by carrier system{yr_txt}{trim_txt}',
+        colours,
+        sub_txt,
+        bottom_pad=bottom,
+    )
+    figure.subplots_adjust(left=0.02, right=0.98, wspace=0.06, hspace=0.14, bottom=bottom + 0.01)
+    return figure
+
+
 # ----------------------------------------------------------------------
 
 def draw_all(run, deterministic: pd.DataFrame | None, out_dir: str, formats,
              dpi: int, theme: str, unit: str = 'Mg', case: str = '',
-             resources=(), scenario: str = '') -> list[str]:
+             resources=(), scenario: str = '',
+             draw_metal_wheel: bool = True) -> list[str]:
     """
     Draw every Monte Carlo figure. Returns the paths written.
 
@@ -2806,7 +3248,11 @@ def draw_all(run, deterministic: pd.DataFrame | None, out_dir: str, formats,
          lambda: figure_recovery_rate(run, deterministic, theme, unit)),
         ('material_fate',
          lambda: figure_material_fate(run, theme, unit)),
-
+    ]
+    if draw_metal_wheel:
+        figures.append(('metal_wheel',
+                        lambda: figure_metal_wheel(run, theme, unit)))
+    figures.extend([
         ('fate', lambda: figure_fate(run, theme, unit, resources)),
         ('pdf_all',
          lambda: figure_pdf_grid(run, deterministic, theme, unit, resources)),
@@ -2817,7 +3263,7 @@ def draw_all(run, deterministic: pd.DataFrame | None, out_dir: str, formats,
          lambda: figure_mode_vs_mean(run, deterministic, theme, unit)),
         ('convergence', lambda: figure_convergence(run, theme, unit)),
         ('sensitivity', lambda: figure_sensitivity(run, theme)),
-    ]
+    ])
 
     # One distribution figure per resource: the histograms ARE the result, and a
     # single combined panel hides which one is uncertain and which is not.
@@ -2888,6 +3334,11 @@ def draw_all(run, deterministic: pd.DataFrame | None, out_dir: str, formats,
 
     display = os.path.basename(str(case).rstrip('/')) or str(case)
     last_year = max(int(year) for year in run.keys['Year'].unique())
+    if draw_metal_wheel:
+        figures.append(('metal_wheel_sankey',
+                        lambda: plot_flows.figure_for_draws(
+                            display, run, run.tcs, None, unit, theme,
+                            last_year, split='metal_wheel')))
     for resource in [None] + chosen(run, resources):
         figures.append((resource or 'total',
                         # bound now, not at call time -- see the pdf loop above.

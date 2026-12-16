@@ -402,8 +402,8 @@
             <small class="hint">Matches process, material, and output stream; placeholders are never auto-filled.</small>
           </div>
           <div class="field">
-            <label class="check-row"><input type="checkbox" id="wiz-metalwheel" checked /> Apply UNEP Metal Wheel rules &amp; Ring-4 thermodynamic zeros</label>
-            <small class="hint">Tags <code>tc_type</code> (recovery vs. alloy retention vs. loss) automatically.</small>
+            <label class="check-row"><input type="checkbox" id="wiz-metalwheel" checked /> Apply UNEP Metal Wheel default TCs (Rings 1–4) &amp; thermodynamic rules</label>
+            <small class="hint">Pre-fills literature ranges for Rings 1–3, zeros for Ring 4, and tags <code>tc_type</code> (recovery vs. alloy retention vs. loss) automatically.</small>
           </div>
         </div>
         <div class="grid-2">
@@ -489,6 +489,14 @@
               <span id="run-settings-dirty" class="badge badge-warn hidden">Unsaved settings</span>
               <button class="btn btn-primary" id="btn-save-settings">Save Settings to params.xlsx</button>
             </div>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:8px;">
+          <div class="field">
+            <label class="check-row"><input type="checkbox" id="run-metal-wheel" checked /> Draw radial UNEP Metal Wheel figure (<code>metal_wheel.png</code>) in Stage 04</label>
+          </div>
+          <div class="field">
+            <label class="check-row"><input type="checkbox" id="run-stage01-mw" checked /> Stage 01: auto-fill blank TCs from DB &amp; Metal Wheel (Rings 1–4)</label>
           </div>
         </div>
       </div>
@@ -770,6 +778,7 @@
         <h3>Workbook Tables (Metals First)</h3>
         <div class="subtabs" id="res-sheet-tabs">
           <button class="subtab active" data-rsheet="Material fate">Material fate</button>
+          <button class="subtab" data-rsheet="Metal Wheel">Metal Wheel</button>
           <button class="subtab" data-rsheet="Recovered">Recovered</button>
           <button class="subtab" data-rsheet="Sensitivity (GSA)">Sensitivity (GSA)</button>
           <button class="subtab" data-rsheet="Mass balance">Mass balance</button>

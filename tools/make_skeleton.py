@@ -478,7 +478,8 @@ def main(argv: list[str] | str | None = None) -> int:
     with_improved = '--improved' in args
     use_reachable = '--reachable' in args
     with_tc_type = '--with-tc-type' in args
-    use_metal_wheel = '--metal-wheel' in args
+    use_metal_wheel_tcs = '--metal-wheel-tcs' in args
+    use_metal_wheel = ('--metal-wheel' in args) or use_metal_wheel_tcs
     db_dir = DEFAULT_DB_DIR
     local_db: Path | None = None
     variant = ''
@@ -542,12 +543,15 @@ def main(argv: list[str] | str | None = None) -> int:
         rep = fill_case_from_db(
             case, db_dir=db_dir, local_db=local_db, variant=variant,
             fill_metal_wheel_zeros=use_metal_wheel,
+            fill_metal_wheel_tcs=use_metal_wheel_tcs,
         )
         print(f'\nAuto-filled from common database ({db_dir}):')
         for sheet, counts in rep.period_counts.items():
-            filled = counts['filled_L1'] + counts['filled_L2'] + counts['filled_L3']
+            mw_cnt = counts.get('filled_metal_wheel', 0)
+            filled = counts['filled_L1'] + counts['filled_L2'] + counts['filled_L3'] + mw_cnt
+            mw_note = f', MW={mw_cnt}' if mw_cnt else ''
             print(f'  {sheet:<14} filled={filled} '
-                  f'(L1={counts["filled_L1"]}, L2={counts["filled_L2"]}, L3={counts["filled_L3"]}), '
+                  f'(L1={counts["filled_L1"]}, L2={counts["filled_L2"]}, L3={counts["filled_L3"]}{mw_note}), '
                   f'kept={counts["kept"]}, ambiguous={counts["ambiguous"]}, missing={counts["missing"]}')
         if rep.unbalanced_groups:
             print(f'  WARNING -- unbalanced groups ({len(rep.unbalanced_groups)})')

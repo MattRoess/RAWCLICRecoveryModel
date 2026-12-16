@@ -30,7 +30,7 @@ The unified engine supports **two data tiers** without code changes:
 | `material_rules.csv` | Data-driven metals-first priority rules (`priority_rank`, `material_group`, `is_metal`, `match_type`, `pattern`, `canonical_resource`, `display_name`). Edit here to classify any new alloy, component, or non-metal with zero Python edits. |
 | `materials.csv` | Canonical materials, alloys, and elements — **metals and alloys strictly first**, assemblies next, non-metals and `rest` strictly last. Seeded read-only from `../RAWCLICMaterials/` + harvested public cases; carries `canonical_resource`, `display_name`, and `aliases` (manual edits preserved). |
 | `processes.csv` | Canonical `(process_id, process, technology, display_name, carrier_system)` catalogue with allowed `keyed_at`, `default_input_layer` (including same-layer refining such as `material -> material`), output roles (`intermediate`, `recovered`, `loss`, `handoff`), and Metal Wheel `carrier_system` links. |
-| `metal_wheel.csv` | **UNEP (2013) / Reuter et al. (2019) / Nakajima et al. (2010, 2011) Metal Wheel** metallurgical thermodynamics reference (`carrier_system`, `carrier_name`, `element_symbol`, `element_name`, `ring`, `ring_label`, `primary_fate`, `tc_type_default`, `typical_recovery_mode`, `typical_recovery_min`, `typical_recovery_max`, `tramp_risk`, `source`, `notes`). Maps elements across 10 carrier-metal systems into Rings 1–4 (`carrier`, `recovered_co_product`, `alloy_retention`, `slag_gas_loss`). |
+| `metal_wheel.csv` | **UNEP (2013) / Reuter et al. (2019) / Nakajima et al. (2010, 2011) Metal Wheel** metallurgical thermodynamics reference (`carrier_system`, `carrier_resource`, `element`, `wheel_ring`, `default_tc_type`, `fate_phase`, `tramp_risk`, `separable_byproduct`, `typical_recovery_min`, `typical_recovery_mode`, `typical_recovery_max`, `source`, `notes`). Maps 191 element–carrier pairs across 10 carrier-metal systems into Rings 1–4 (`1_carrier`, `2_dissolve_alloy`, `2_dissolve_refinable`, `3_byproduct_dust_slag`, `4_lost_slag_gas`) with literature default transfer ranges. |
 | `transfer_coefficients.csv` | Canonical TCs across `current` (`TCs`) and `improved` (`TCs_improved`) periods, column order **`value, value_min, value_max`** in `[0, 1]`, explicit **`tc_type`** (`recovery`, `retention`, `routing`, `loss`), `is_residual`, compound `variant` tags (`tc_set=own\|REC`), provenance (`source`), `status`, colour-coded **`source_origin`** (`measured`, `peer_reviewed_literature`, `internet_source`, `pure_estimate`, `physical_rule`, `placeholder`), and explicit **`estimation_method`**. |
 | `translations.csv` | Auto-generated & user-editable plain-English display names (`scope`, `raw_name`, `display_name`, `canonical_key`, `origin=auto\|manual`). Manual edits are preserved across rebuilds. |
 | `studies.csv` | Study presets (`study_id`, `data_folder`, `scenario`, `years`, `variants`, `resources`, `combine_title`, `description`, `harvest_public`) loaded dynamically by `src/params_schema.py`, `params.xlsx`, and `05_combine_cases.py`. |
@@ -49,12 +49,15 @@ Every transfer coefficient carries an optional **`tc_type`** tag (validated by `
 - **`routing`** — physical sorting / dismantling / shredding transfer to an intermediate stream.
 - **`loss`** — irreversible loss to slag, dross, flue dust, off-gas, or landfill (Metal Wheel Ring 4, e.g., Al/Mg/REE oxidized into Fe or Cu smelter slag).
 
-### Automatic Metal Wheel Checks & Zero-Fill
-1. **Validation (`01_check_inputs.py`):** Emits `WARNING [MW]` whenever a case claims >5% recovery for a Ring-4 thermodynamically lost element, labels a Ring-3 alloy-retained element as purified `recovery`, or routes a high-risk tramp element (e.g., Cu or Sn into `Fe_steel`, Fe into `Al_remelting`) into the melt.
-2. **Optional Physics-Guided Fill (`--metal-wheel-zeros`):** `tools/fill_case_from_db.py --metal-wheel-zeros` automatically populates unambiguous Ring-4 non-recoverable elements (`value = 0.0` to metal, `1.0` to slag/loss) and assigns default `tc_type` labels (`recovery` / `retention` / `loss`) without overriding any literature or measured TC.
-3. **Reporting (`src/report.py`):**
+### Automatic Metal Wheel Checks, Quantitative Fill & Reporting
+1. **Validation (`02_check_inputs.py`):** Emits `WARNING [MW]` whenever a case claims positive recovery for a Ring-4 thermodynamically lost element, labels a Ring-2 alloy-retained element as purified `recovery`, or routes a high-risk tramp element (e.g., Cu or Sn into `Fe_steel`, Fe into `Al_remelting`) into the melt.
+2. **Optional Physics-Guided Fill (`--metal-wheel` / `--metal-wheel-zeros`):**
+   - `01_database_and_translations.py --fill --metal-wheel` (and `tools/fill_case_from_db.py --metal-wheel`, or Web App auto-fill) populates blank carrier-process groups across **all 4 rings (Rings 1–4)** using `typical_recovery_min/mode/max` from `metal_wheel.csv`, writing exact sum-to-1 residual slag/dross complements and `tc_type` without overriding any existing literature or measured TC.
+   - `--metal-wheel-zeros` fills only unambiguous Ring-4 thermodynamic zeros (`0.0` recovered / `1.0` slag/loss).
+3. **Reporting (`src/report.py` & `src/plot_monte_carlo.py`):**
    - `Recovered` sheet separates **separately recovered** vs **retained in alloy** and reports MCSE (`mcse mean`, `mcse P2.5`, `mcse median`, `mcse P97.5`) plus split-half `W1 / IQR`.
    - `Material fate` sheet partitions every resource's terminal leaf mass into `separately recovered`, `retained in alloy`, `lost`, and `handed on`, closing to `< 1e-12` relative error.
+   - `Metal Wheel` sheet audits every carrier-linked metallurgical stage across Rings 1–4 (`effective tc %`, `mw typical %`, `tramp risk`, and `mw status`), accompanied by the radial `metal_wheel.png` figure (controlled by `figures.metal_wheel` in `params.xlsx`).
    - `Sensitivity (GSA)` sheet reports the 6-metric given-data GSA suite (PRCC, SRRC, Gamboa Rank-Sobol `S1`, Chatterjee `ξ_n` + BH-FDR `q`, Borgonovo `W1`, Da Veiga `R²-HSIC`, and Shapley variance share summing to `R²`).
 
 ## 4. Evidence Provenance (`source_origin`), Estimation Basis & Safety Guards
@@ -83,7 +86,7 @@ Every product's `case.xlsx` uses one uniform column order:
 
 # 2. Sync the 7-table public common DB (+ gitignored private overlay for private cases)
 ./.venv/bin/python 01_database_and_translations.py
-./.venv/bin/python 01_database_and_translations.py --fill --metal-wheel-zeros data/<case>
+./.venv/bin/python 01_database_and_translations.py --fill --metal-wheel data/<case>
 
 # 3. Generate/merge a standardized skeleton (with tc_type, Metal Wheel checks, reachability pruning, and DB fill)
 ./.venv/bin/python tools/make_skeleton.py --improved --reachable --with-tc-type --metal-wheel --fill-from-db data/<case>
