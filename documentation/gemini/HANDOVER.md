@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-13 11:05 CET  
+**Last updated:** 2026-12-16 13:10 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -119,8 +119,19 @@
     6. Tab 4 expandable row limit (`Show 250 / 500 / 1,000`) + click-to-dismiss notification toasts.
   - **Updated 10-page illustrated Luciole A4 `documentation/WEBAPP_USER_GUIDE.pdf`** (+ `documentation/WEBAPP_USER_GUIDE.md`) embedding 8 live public screenshots (`RECOVERY_PUBLIC_ONLY=1`, 0 XeLaTeX warnings/overfull boxes, every page visually inspected).
 
+- **Detailed Process-Mode & Banded Sankeys (`2026-12-16`, integrating `rebekaanspach/RAWCLICRecoveryModel@a349dae`):**
+  - Integrated Rebeka's `src/plot_flows.py` upgrade onto `main`: process-as-bars Sankeys (`sankey_nodes='process'`, auto-falling back to `'flow'` when flow IDs do not match `F<a>-<b>[_<what>]`), auto-detected dismantling component bars (`C<stage>:<component>`), per-component downstream process bars (`S<n>:<component>`), stacked component×alloy / material / component banded ribbons (`sankey_split='component_material'` default), optional extra deterministic `total_by_<level>.png` figures (`sankey_detail`), bottom entering-mass legends, and exact per-component Monte Carlo uncertainty-halo Sankeys (`_monte_carlo_pieces`).
+  - Declared and validated all 5 new `figures.sankey_*` settings (`sankey_nodes`, `sankey_split`, `sankey_detail`, `sankey_components_after`, `sankey_by_component`) across `src/params_schema.py`, `src/params_io.py` (Excel dropdowns + format hints), and `src/webapp_backend.py`, and forwarded `params` cleanly through `draw()` → `figure_for()` → `process_sankey()` and `figure_for_draws()`.
+  - Hardened integration before landing on public `main`:
+    - Generalized all docstrings/comments (zero private heat-pump identifiers on public `main`).
+    - Fixed `_untranslated()` flow-prefix bug where `humanize_name('F13-0_loss', scope='flow') -> 'Loss'` prevented `flow_name()` from generating process-aware labels (`Loss at Shredding and sorting`, `Slag from Steelmaking`).
+    - Fixed `readable()` to space PascalCase IDs cleanly (eliminating `FigureTests` `words` faults) and normalized `&`/`and` in `_names_from_flow_rows()` so translated process names never repeat their technology.
+    - Fixed tall-column layout scaling (`busiest >= 14` bars) so `scale` never turns negative and stacked labels never collide with the bottom legend; matched `8.0 pt` box-to-label spacing, `9.5 pt` Luciole legend text, pure-grey `NEUTRAL = '#808080'`, and optical cap-height alignment.
+    - Verified with `../FigureTests` v0.12.0 (**0 faults** across all 11 audited `template` + multi-stage process figures) and visual PNG inspection.
+  - Added `test_detailed_process_and_banded_sankeys()` in `tests/test_recovery_db.py`; realigned this Mac's stale local git ref (`722431c` → `origin/main`), updated `README.md`, `documentation/USER_GUIDE.md`, and `documentation/README.md`.
+
 ### Full Code Test Verification
-- `99_check_all.py --code`: **10 of 10 test suites passed (196/196 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (14/14), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8, including live loopback HTTP `403`/`409` checks).
+- `99_check_all.py --code`: **10 of 10 test suites passed (197/197 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (15/15), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8).
 - Live browser verification (`RECOVERY_PUBLIC_ONLY=1`) confirmed **0 JS console errors** across Phases A, B, C, and all 6 usability improvements.
 
 ### Current Local State & Switching Macs Note (`2026-12-13`)

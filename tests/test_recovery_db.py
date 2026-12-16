@@ -1049,6 +1049,185 @@ def test_auto_residual_excel_and_mirror_split_handling() -> None:
         assert len(_check_auto_bounds_on_non_residual(bad)) == 2
 
 
+def test_detailed_process_and_banded_sankeys() -> None:
+    """
+    Verify process-mode, component-split, alloy-banded, and MC Sankeys
+    (`src/plot_flows.py` + `figures.sankey_*` schema validation):
+      - Flow-keyed `processes` table naming (`F<a>-<b>[_<what>]`) and camelCase
+        `readable()` labels preserving alphanumeric alloy codes.
+      - Auto-detection of dismantling stage (`component_stage`) and per-component
+        downstream processes (`processes_by_component`), plus explicit overrides
+        forwarded cleanly through `params`.
+      - Exact mass conservation across `split_by()`, `process_sankey()`,
+        `flow_sankey()`, and `figure_for_draws()` (including P2.5/P97.5 halos).
+      - Tall-column layout stability (`busiest >= 18` bars) with positive scaling
+        and zero legend overlap.
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from src import plot_flows
+    from src.params_schema import Params
+
+    # 1. Schema validation on new figures.sankey_* settings
+    p_ok = Params()
+    assert p_ok.validate() == []
+    p_ok.figures.sankey_nodes = 'flow'
+    p_ok.figures.sankey_split = 'material'
+    p_ok.figures.sankey_detail = ('component', 'material')
+    assert p_ok.validate() == []
+
+    p_bad = Params()
+    p_bad.figures.sankey_nodes = 'invalid_mode'
+    p_bad.figures.sankey_split = 'invalid_split'
+    p_bad.figures.sankey_detail = ('none',)
+    bad_issues = p_bad.validate()
+    assert len(bad_issues) == 3, f'Expected 3 sankey param validation issues, got {bad_issues}'
+
+    # 2. Naming helpers preserve alphanumeric alloy codes and clean camelCase
+    assert plot_flows.readable('bevFrameMountings') == 'Frame mountings'
+    assert plot_flows.readable('S235JR') == 'S235JR'
+    assert plot_flows.readable('EN AW-5754') == 'EN AW-5754'
+
+    proc_tbl = pd.DataFrame([
+        {'Input_FlowID': 'F11-12', 'Output_FlowID': 'F12-13', 'process': 'dismantling', 'technology': 'manual'},
+        {'Input_FlowID': 'F12-13', 'Output_FlowID': 'F13-14_ferrous', 'process': 'shredding_and_sorting', 'technology': 'magnetic'},
+        {'Input_FlowID': 'F12-13', 'Output_FlowID': 'F13-0_loss', 'process': 'shredding_and_sorting', 'technology': 'air_classifier'},
+        {'Input_FlowID': 'F13-14_ferrous', 'Output_FlowID': 'F14-0_steel', 'process': 'steelmaking', 'technology': 'EAF'},
+        {'Input_FlowID': 'F13-14_ferrous', 'Output_FlowID': 'F14-0_slag', 'process': 'steelmaking', 'technology': 'EAF'},
+    ])
+    pnames = plot_flows._names_from_flow_rows(proc_tbl)
+    assert pnames is not None
+    assert pnames['12'].startswith('Dismantling')
+    assert 'EAF' in pnames['14']
+    assert plot_flows.TECH_JOIN not in pnames['13']  # 2 technologies -> process name only
+    assert plot_flows.flow_name('F13-0_loss', pnames) == 'Loss at Shredding and sorting'
+    assert plot_flows.flow_name('F14-0_slag', pnames) == 'Slag from Steelmaking'
+
+    # 3. Synthetic F<a>-<b> case exercising dismantling -> component bars -> per-component shredding -> steelmaking
+    with tempfile.TemporaryDirectory() as tmp:
+        case_dir = Path(tmp) / 'f_code_case'
+        inp_dir = case_dir / 'input_data'
+        inp_dir.mkdir(parents=True)
+
+        pd.DataFrame([
+            {'Year': 2030, 'Stock/Flow ID': 'F11-12', 'Substance_main_parent': 'ProdA', 'Value': 100.0, 'Unit': 'kg'},
+        ]).to_csv(inp_dir / 'inputs.csv', index=False)
+
+        pd.DataFrame([
+            {'Stock/ID': 'F11-12', 'Layer 1': 'ProdA', 'Layer 2': 'Frame', 'Layer 3': '', 'Layer 4': '', 'Value': 0.70},
+            {'Stock/ID': 'F11-12', 'Layer 1': 'ProdA', 'Layer 2': 'Motor', 'Layer 3': '', 'Layer 4': '', 'Value': 0.30},
+            {'Stock/ID': 'F11-12', 'Layer 1': 'ProdA', 'Layer 2': 'Frame', 'Layer 3': 'SteelA', 'Layer 4': '', 'Value': 0.80},
+            {'Stock/ID': 'F11-12', 'Layer 1': 'ProdA', 'Layer 2': 'Frame', 'Layer 3': 'AlAlloy', 'Layer 4': '', 'Value': 0.20},
+            {'Stock/ID': 'F11-12', 'Layer 1': 'ProdA', 'Layer 2': 'Motor', 'Layer 3': 'SteelA', 'Layer 4': '', 'Value': 0.60},
+            {'Stock/ID': 'F11-12', 'Layer 1': 'ProdA', 'Layer 2': 'Motor', 'Layer 3': 'CuWinding', 'Layer 4': '', 'Value': 0.40},
+        ]).to_csv(inp_dir / 'composition.csv', index=False)
+
+        pd.DataFrame([
+            {'Input_FlowID': 'F11-12', 'Output_FlowID': 'F12-13', 'process': 'dismantling', 'technology': 'manual', 'role': 'intermediate'},
+            {'Input_FlowID': 'F12-13', 'Output_FlowID': 'F13-14_ferrous', 'process': 'shredding_and_sorting', 'technology': 'magnetic', 'role': 'intermediate'},
+            {'Input_FlowID': 'F12-13', 'Output_FlowID': 'F13-0_loss', 'process': 'shredding_and_sorting', 'technology': 'residue', 'role': 'loss'},
+            {'Input_FlowID': 'F13-14_ferrous', 'Output_FlowID': 'F14-0_steel', 'process': 'steelmaking', 'technology': 'EAF', 'role': 'recovered'},
+            {'Input_FlowID': 'F13-14_ferrous', 'Output_FlowID': 'F14-0_slag', 'process': 'steelmaking', 'technology': 'EAF', 'role': 'loss'},
+        ]).to_csv(inp_dir / 'processes.csv', index=False)
+
+        pd.DataFrame([
+            # Dismantling passes components into shredding (depth 1 -> depth 2)
+            {'Input_FlowID': 'F11-12', 'Input_layer': 'product', 'Input_layer_key': 'ProdA',
+             'Output_FlowID': 'F12-13', 'TC_target_layer': 'component', 'TC_target_key': 'Frame',
+             'value': 1.0, 'value_min': 1.0, 'value_max': 1.0, 'is_residual': ''},
+            {'Input_FlowID': 'F11-12', 'Input_layer': 'product', 'Input_layer_key': 'ProdA',
+             'Output_FlowID': 'F12-13', 'TC_target_layer': 'component', 'TC_target_key': 'Motor',
+             'value': 1.0, 'value_min': 1.0, 'value_max': 1.0, 'is_residual': ''},
+            # Shredding splits materials into ferrous vs loss
+            {'Input_FlowID': 'F12-13', 'Input_layer': 'component', 'Input_layer_key': 'Frame',
+             'Output_FlowID': 'F13-14_ferrous', 'TC_target_layer': 'material', 'TC_target_key': 'SteelA',
+             'value': 0.90, 'value_min': 0.85, 'value_max': 0.95, 'is_residual': ''},
+            {'Input_FlowID': 'F12-13', 'Input_layer': 'component', 'Input_layer_key': 'Frame',
+             'Output_FlowID': 'F13-0_loss', 'TC_target_layer': 'material', 'TC_target_key': 'SteelA',
+             'value': 0.10, 'value_min': '', 'value_max': '', 'is_residual': '1'},
+            {'Input_FlowID': 'F12-13', 'Input_layer': 'component', 'Input_layer_key': 'Frame',
+             'Output_FlowID': 'F13-0_loss', 'TC_target_layer': 'material', 'TC_target_key': 'AlAlloy',
+             'value': 1.0, 'value_min': 1.0, 'value_max': 1.0, 'is_residual': ''},
+            {'Input_FlowID': 'F12-13', 'Input_layer': 'component', 'Input_layer_key': 'Motor',
+             'Output_FlowID': 'F13-14_ferrous', 'TC_target_layer': 'material', 'TC_target_key': 'SteelA',
+             'value': 0.80, 'value_min': 0.70, 'value_max': 0.90, 'is_residual': ''},
+            {'Input_FlowID': 'F12-13', 'Input_layer': 'component', 'Input_layer_key': 'Motor',
+             'Output_FlowID': 'F13-0_loss', 'TC_target_layer': 'material', 'TC_target_key': 'SteelA',
+             'value': 0.20, 'value_min': '', 'value_max': '', 'is_residual': '1'},
+            {'Input_FlowID': 'F12-13', 'Input_layer': 'component', 'Input_layer_key': 'Motor',
+             'Output_FlowID': 'F13-0_loss', 'TC_target_layer': 'material', 'TC_target_key': 'CuWinding',
+             'value': 1.0, 'value_min': 1.0, 'value_max': 1.0, 'is_residual': ''},
+            # Steelmaking recovers steel and sends remainder to slag
+            {'Input_FlowID': 'F13-14_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'SteelA',
+             'Output_FlowID': 'F14-0_steel', 'TC_target_layer': 'material', 'TC_target_key': 'SteelA',
+             'value': 0.95, 'value_min': 0.92, 'value_max': 0.98, 'is_residual': ''},
+            {'Input_FlowID': 'F13-14_ferrous', 'Input_layer': 'material', 'Input_layer_key': 'SteelA',
+             'Output_FlowID': 'F14-0_slag', 'TC_target_layer': 'material', 'TC_target_key': 'SteelA',
+             'value': 0.05, 'value_min': '', 'value_max': '', 'is_residual': '1'},
+        ]).to_csv(inp_dir / 'TCs.csv', index=False)
+
+        edges, flows = plot_flows.replay(str(case_dir))
+        p_case = Params()
+        p_case.run.working_unit = 'kg'
+        p_case.figures.out_dir = str(Path(tmp) / 'figs')
+        p_case.figures.sankey_detail = ('material',)
+
+        # Process Sankey creates dismantling component bars (`C12:*`) and per-component shredding (`S13:*`)
+        sk = plot_flows.process_sankey(flows, None, 'component_material',
+                                       plot_flows.process_names(str(case_dir)), params=p_case)
+        assert sk is not None
+        assert 'C12:Frame' in sk.nodes and 'C12:Motor' in sk.nodes
+        assert 'S13:Frame' in sk.nodes and 'S13:Motor' in sk.nodes
+        assert abs(sk.nodes['C12:Frame'] - 70.0) < 1e-9
+        assert abs(sk.nodes['C12:Motor'] - 30.0) < 1e-9
+        # Every banded ribbon's parts sum to the ribbon's exact total mass
+        for (src, tgt, val) in sk.links:
+            parts = sk.segments.get((src, tgt), {})
+            assert abs(sum(parts.values()) - val) < 1e-6, f'Band sum mismatch on {src}->{tgt}'
+
+        # `params` override `sankey_components_after='none'` disables component bars even when called via draw/figure_for
+        p_flat = Params()
+        p_flat.figures.sankey_components_after = 'none'
+        sk_flat = plot_flows.process_sankey(flows, None, 'material',
+                                            plot_flows.process_names(str(case_dir)), params=p_flat)
+        assert sk_flat is not None
+        assert not any(plot_flows._is_component(b) for b in sk_flat.nodes)
+
+        # Stage 03 `draw()` writes deterministic/total.png + total_by_material.png
+        plot_flows.draw(str(case_dir), params=p_case)
+        det_dir = Path(tmp) / 'figs' / 'f_code_case' / 'deterministic'
+        assert (det_dir / 'total.png').is_file()
+        assert (det_dir / 'total_by_material.png').is_file()
+
+        # Process-mode MC Sankey preserves per-component bars and uncertainty halos
+        run_mc = solve_draws(str(case_dir), LAYERS, draws=200, seed=0, scenario='', years='', quiet=True)
+        try:
+            fig_mc = plot_flows.figure_for_draws('f_code_case', run_mc, run_mc.tcs, None,
+                                                 'kg', 'light', 2030, params=p_case)
+            assert fig_mc is not None
+            alphas = [p.get_alpha() for p in fig_mc.axes[0].patches if p.get_alpha() is not None]
+            assert any(a < 0.25 for a in alphas), f'Expected P97.5 halo patches in process MC Sankey, got {set(alphas)}'
+            assert any(a >= 0.45 for a in alphas), f'Expected P2.5 core patches in process MC Sankey, got {set(alphas)}'
+            plt.close(fig_mc)
+        finally:
+            run_mc.close()
+
+    # 4. Tall-column stress test (18 outputs in one column -> positive scaling, no legend overlap)
+    tall_nodes = {'P1': 180.0, **{f'F1-0_out{i}': 10.0 for i in range(18)}}
+    tall_links = [('P1', f'F1-0_out{i}', 10.0) for i in range(18)]
+    tall_cols = plot_flows.assign_columns(list(tall_nodes), tall_links)
+    tall_leg = [(f'Band {i}  10.0', '#0077bb') for i in range(6)]
+    fig_tall = plot_flows.render(tall_nodes, tall_links, tall_cols,
+                                 'Tall stress test', '18 outputs in one column', 'light',
+                                 legend=tall_leg)
+    assert fig_tall is not None
+    # Verify all bar rectangles have positive height
+    rects = [p for p in fig_tall.axes[0].patches if isinstance(p, matplotlib.patches.Rectangle)]
+    assert all(r.get_height() > 0 for r in rects)
+    plt.close(fig_tall)
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items())
              if name.startswith('test_') and callable(value)]

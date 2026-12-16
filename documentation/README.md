@@ -6,7 +6,10 @@ rather than from anyone's recollection.
 
 | Document | What is in it |
 |---|---|
-| **[RUNNING.md](RUNNING.md)** | **Start here.** Set the case in `src/params_schema.py`, then press Run on each numbered file in turn. What each step does, what comes out, where it lands, and the only two reasons to touch the upstream project. |
+| **[USER_GUIDE.md](USER_GUIDE.md)** / **[USER_GUIDE.pdf](USER_GUIDE.pdf)** | **Start here (full model guide).** End-to-end `00` → `05` pipeline, simple CSV & upstream `.npy` input tiers, 7-table common database + Metal Wheel, output interpretation, and troubleshooting. |
+| **[WEBAPP_USER_GUIDE.md](WEBAPP_USER_GUIDE.md)** / **[WEBAPP_USER_GUIDE.pdf](WEBAPP_USER_GUIDE.pdf)** | **Zero-command-line Web App guide.** Launching `app.py`, 4-step New Study Wizard, TC editor, database CRUD, version history, and results browser. |
+| **[gemini/HANDOVER.md](gemini/HANDOVER.md)** | **Current session handover.** Latest repository status, verification results, and active next steps. |
+| **[RUNNING.md](RUNNING.md)** | Quick reference for running the numbered pipeline stages and setting active parameters. |
 | [SETUP.md](SETUP.md) | Getting running on a new machine: Python 3.14 without conda, the venv, and Positron. Start here on a fresh Mac. |
 | [MODEL_MECHANICS.md](MODEL_MECHANICS.md) | How the model actually computes a result. The nesting rule, how composition and TCs are applied, what the two engines do differently by design. Read this first. |
 | [DEFECTS.md](DEFECTS.md) | Every defect and engine divergence found, each with a measurement and a one-command reproduction. |
@@ -33,13 +36,12 @@ the exact implementation behaviour and Empa extensions.
 ## Everything is a file you press Run on
 
 Nothing in this project needs a terminal, and nothing takes an argument.
-`00_parameters.py`, `stages/01_check_inputs.py`, `stages/02_run_model.py`,
-`stages/03_run_monte_carlo.py`, `99_check_all.py`, `tools/plot_structure.py` and
-`tools/compare_sum_rules.py`, `tools/tc_worklist.py` and
-`tools/filling_sheet.py` each do
-one step, and each reads `run.data_folder` from `src/params_schema.py` -- which
-is where you choose the pipeline. Step by step, in that order. See
-[RUNNING.md](RUNNING.md).
+`00_parameters.py`, `01_database_and_translations.py`, `02_check_inputs.py`,
+`03_run_model.py`, `04_run_monte_carlo.py`, `05_combine_cases.py`,
+`99_check_all.py`, `app.py`, and the utilities in `tools/` each do one step,
+reading active settings from `params.xlsx` (falling back to defaults in
+`src/params_schema.py`). See [USER_GUIDE.md](USER_GUIDE.md) and
+[WEBAPP_USER_GUIDE.md](WEBAPP_USER_GUIDE.md).
 
 Read MODEL_MECHANICS.md section 4 before reading a coefficient total -- the
 grouping it uses is not the obvious one, and the obvious one produces numbers

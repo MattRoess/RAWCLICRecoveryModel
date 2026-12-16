@@ -61,6 +61,11 @@ Defaults live in `src/params_schema.py` and are used if `params.xlsx` is absent.
 | `figures.theme` | `light` | COLOUR SCHEME: 'light' or 'dark'. The figures used to follow the reader's system setting automatically. A PNG or PDF cannot do that, so the choice is made when they are drawn. SAFE TO CHANGE: yes. |
 | `figures.element_figures` | `True` | DRAW ONE SANKEY PER ELEMENT, in addition to the total. SAFE TO CHANGE: yes. With many elements this is one file per element per format, which multiplies quickly -- set to False for the total only. |
 | `figures.resources` | `[]` | WHICH RESOURCES THE FIGURES COVER. Empty means use the case's own `resources` setting in its `source` sheet (or study definition in `data/database/studies.csv`), or every resource the case resolves ordered metals-first via `data/database/materials.csv`. SAFE TO CHANGE: yes -- leave empty to avoid hardcoding resource names. |
+| `figures.sankey_nodes` | `process` | HOW SANKEY BARS ARE ORGANISED: 'process' (default) or 'flow'. 'process' draws one bar per process, per-component bars after dismantling, and output bars on the right whenever flow IDs follow `F<a>-<b>[_<what>]`, falling back automatically to 'flow' (one bar per flow) otherwise. SAFE TO CHANGE: yes. |
+| `figures.sankey_split` | `component_material` | WHAT DETERMINISTIC `total.png` SANKEY RIBBONS ARE BANDED BY: 'component_material' (default), 'material', 'component', 'element', or 'none'. SAFE TO CHANGE: yes. |
+| `figures.sankey_detail` | `[]` | EXTRA DETERMINISTIC SANKEY BANDINGS written beside `total.png` as `total_by_<level>.png` (e.g. ('material',) or ('component', 'material')). Empty by default. SAFE TO CHANGE: yes. |
+| `figures.sankey_components_after` | `` | PROCESS NUMBER WHOSE OUTPUTS GET PER-COMPONENT BARS in process-mode Sankeys. Blank auto-detects the first process where whole products enter and components leave; set a process number (e.g. '2') or 'none' to disable. SAFE TO CHANGE: yes. |
+| `figures.sankey_by_component` | `` | PROCESS NUMBERS DRAWN ONCE PER COMPONENT in process-mode Sankeys so downstream outputs keep showing which component they came from. Blank auto-detects processes fed directly by `sankey_components_after`; set numbers like '3' or '3, 4', or 'none' to disable. SAFE TO CHANGE: yes. |
 
 ## `combine`
 

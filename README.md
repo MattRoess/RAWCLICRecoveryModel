@@ -20,10 +20,10 @@ There are **no product-specific scripts** and **no Python edits needed to run a 
 | **00** | `00_parameters.py` | Read & validate your settings from `params.xlsx`, list studies from `studies.csv`, check upstream draw paths, refresh `params.xlsx` & `documentation/PARAMETER_REFERENCE.md`. |
 | **01** | `01_database_and_translations.py` | Sync the 7-table colour-coded common database (`data/database/` + optional gitignored `data/raw/database_local/`) and inspect/fill blank TCs in active `case.xlsx` workbooks (`--fill`, `--metal-wheel-zeros`). |
 | **02** | `02_check_inputs.py` | Validate composition closure, TC sum-to-one, layer structure, duplicates, `tc_type`, and UNEP Metal Wheel rules (`WARNING [MW]`). |
-| **03** | `03_run_model.py` | Run deterministic solve and generate flowsheet schema (`structure.png`, `structure_coefficients.png`) and Sankey diagrams. |
+| **03** | `03_run_model.py` | Run deterministic solve and generate flowsheet schema (`structure.png`, `structure_coefficients.png`) plus detailed process-mode, component-split, and alloy-banded Sankey diagrams (`deterministic/total.png`, optional `total_by_<level>.png`, configured via `figures.sankey_*`). |
 | **04** | `04_run_monte_carlo.py` | Run Monte Carlo (`200,000` draws by default; pass `--draws=10000` for fast checks), compute MCSE, split-half `W1 / IQR`, and 6-metric GSA; write 10-sheet `recovery_results.xlsx` (including `Material fate` and `Sensitivity (GSA)`) and all publication figures. |
 | **05** | `05_combine_cases.py` | *(Optional)* Combine multi-stream studies per draw across canonical metal groups defined in `materials.csv` and `studies.csv`. |
-| **99** | `99_check_all.py` | Run the full verification suite (`--code`: 10 suites, 193 checks; or omit `--code` to also verify the active case end-to-end). |
+| **99** | `99_check_all.py` | Run the full verification suite (`--code`: 10 suites, 197 checks; or omit `--code` to also verify the active case end-to-end). |
 
 ```bash
 ./.venv/bin/python 99_check_all.py --code   # verify code, Web App & statistical V&V suites (10/10)
@@ -63,7 +63,7 @@ data/database/  7-table common database + Metal Wheel + translations + studies (
 data/           Public case folders & reference fixtures (data/raw/ is gitignored)
 src/            Core engines, Monte Carlo, sensitivity (GSA), Metal Wheel DB, Web App & plotting
 tools/          Case skeleton generator, DB builder/filler, and diagnostic utilities
-tests/          10 automated test suites (193 checks, incl. statistical V&V & Web App tests)
+tests/          10 automated test suites (197 checks, incl. statistical V&V & Web App tests)
 fonts/Luciole/  Bundled CC BY 4.0 Luciole fonts for FigureTests v0.11.0 compliance
 documentation/  WEBAPP_USER_GUIDE.pdf, USER_GUIDE.pdf, and DESIGN_recovery_database.md
 ```

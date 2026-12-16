@@ -14,9 +14,10 @@ Then run:
 
     ./.venv/bin/python 00_parameters.py
 
-which rewrites `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` so that
-the written record matches what is actually set. Both of those are reports:
-editing them changes nothing, because nothing reads them.
+which validates and refreshes `params.xlsx` and `documentation/PARAMETER_REFERENCE.md`
+so that the written record matches what is actually set. Non-coders can edit the
+light-blue `value` cells directly in `params.xlsx` (`current()` loads overrides
+from `params.xlsx` automatically) or change defaults here.
 
 Same arrangement as the stock-flow model -- parameters in code, Excel generated.
 
@@ -43,6 +44,8 @@ FORMAT_VERSION = 2
 
 def _local_db_if_present():
     """Optional gitignored private overlay database, if created locally."""
+    if os.environ.get('RECOVERY_PUBLIC_ONLY', '').strip().lower() in ('1', 'true', 'yes'):
+        return None
     candidate = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                              'data', 'raw', 'database_local')
     return candidate if os.path.isdir(candidate) else None
@@ -520,6 +523,37 @@ class FigureParams:
     # SAFE TO CHANGE: yes -- leave empty to avoid hardcoding resource names.
     resources: tuple[str, ...] = ()
 
+    # HOW SANKEY BARS ARE ORGANISED: 'process' (default) or 'flow'.
+    # 'process' draws one bar per process, per-component bars after dismantling,
+    # and output bars on the right whenever flow IDs follow `F<a>-<b>[_<what>]`,
+    # falling back automatically to 'flow' (one bar per flow) otherwise.
+    # SAFE TO CHANGE: yes.
+    sankey_nodes: str = 'process'
+
+    # WHAT DETERMINISTIC `total.png` SANKEY RIBBONS ARE BANDED BY:
+    # 'component_material' (default), 'material', 'component', 'element', or 'none'.
+    # SAFE TO CHANGE: yes.
+    sankey_split: str = 'component_material'
+
+    # EXTRA DETERMINISTIC SANKEY BANDINGS written beside `total.png` as
+    # `total_by_<level>.png` (e.g. ('material',) or ('component', 'material')).
+    # Empty by default.
+    # SAFE TO CHANGE: yes.
+    sankey_detail: tuple[str, ...] = ()
+
+    # PROCESS NUMBER WHOSE OUTPUTS GET PER-COMPONENT BARS in process-mode Sankeys.
+    # Blank auto-detects the first process where whole products enter and
+    # components leave; set a process number (e.g. '2') or 'none' to disable.
+    # SAFE TO CHANGE: yes.
+    sankey_components_after: str = ''
+
+    # PROCESS NUMBERS DRAWN ONCE PER COMPONENT in process-mode Sankeys so
+    # downstream outputs keep showing which component they came from. Blank
+    # auto-detects processes fed directly by `sankey_components_after`; set
+    # numbers like '3' or '3, 4', or 'none' to disable.
+    # SAFE TO CHANGE: yes.
+    sankey_by_component: str = ''
+
     def enabled(self) -> list[str]:
         """The formats switched on above, in a fixed order. Not a setting."""
         return [name for name in FORMATS if getattr(self, name)]
@@ -606,6 +640,25 @@ class Params:
                 or self.figures.dpi <= 0:
             issues.append(f'dpi is {self.figures.dpi!r}, but must be a whole number '
                           f'above zero, such as 200')
+
+        valid_sankey_nodes = ('process', 'flow')
+        if str(self.figures.sankey_nodes).strip().lower() not in valid_sankey_nodes:
+            issues.append(f"sankey_nodes is {self.figures.sankey_nodes!r}, but must be "
+                          f"one of {', '.join(repr(m) for m in valid_sankey_nodes)}")
+
+        valid_sankey_splits = ('component_material', 'material', 'component', 'element', 'none')
+        if str(self.figures.sankey_split).strip().lower() not in valid_sankey_splits:
+            issues.append(f"sankey_split is {self.figures.sankey_split!r}, but must be "
+                          f"one of {', '.join(repr(s) for s in valid_sankey_splits)}")
+
+        valid_detail = tuple(s for s in valid_sankey_splits if s != 'none')
+        bad_detail = [
+            lvl for lvl in self.figures.sankey_detail
+            if str(lvl).strip().lower() not in valid_detail
+        ]
+        if bad_detail:
+            issues.append(f"sankey_detail contains invalid level(s) {bad_detail!r}; "
+                          f"allowed: {', '.join(repr(s) for s in valid_detail)}")
 
         # SEVERAL FOLDERS SEPARATED BY SEMICOLONS IS ONE VALID VALUE. Split
         # it the same way `src/upstream.cases_to_run` does, and say which of

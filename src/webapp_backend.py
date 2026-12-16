@@ -342,6 +342,11 @@ def get_state() -> dict:
             'figures.theme': params.figures.theme,
             'figures.dpi': int(params.figures.dpi),
             'figures.element_figures': bool(params.figures.element_figures),
+            'figures.sankey_nodes': params.figures.sankey_nodes,
+            'figures.sankey_split': params.figures.sankey_split,
+            'figures.sankey_detail': list(params.figures.sankey_detail),
+            'figures.sankey_components_after': params.figures.sankey_components_after,
+            'figures.sankey_by_component': params.figures.sankey_by_component,
         },
         'studies': studies,
         'vocabularies': {
@@ -400,6 +405,19 @@ def save_settings(payload: dict) -> dict:
         params.figures.theme = str(payload['figures.theme']).strip()
     if 'figures.dpi' in payload:
         params.figures.dpi = int(payload['figures.dpi'])
+    if 'figures.sankey_nodes' in payload:
+        params.figures.sankey_nodes = str(payload['figures.sankey_nodes']).strip()
+    if 'figures.sankey_split' in payload:
+        params.figures.sankey_split = str(payload['figures.sankey_split']).strip()
+    if 'figures.sankey_detail' in payload:
+        raw_det = payload['figures.sankey_detail']
+        if isinstance(raw_det, str):
+            raw_det = [p.strip() for p in raw_det.replace(';', ',').split(',') if p.strip()]
+        params.figures.sankey_detail = tuple(str(x).strip() for x in (raw_det or ()) if str(x).strip())
+    if 'figures.sankey_components_after' in payload:
+        params.figures.sankey_components_after = str(payload['figures.sankey_components_after'] or '').strip()
+    if 'figures.sankey_by_component' in payload:
+        params.figures.sankey_by_component = str(payload['figures.sankey_by_component'] or '').strip()
 
     issues = params.validate()
     if issues:
