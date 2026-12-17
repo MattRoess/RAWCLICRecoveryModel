@@ -220,6 +220,17 @@ def is_truthy_flag(value) -> bool:
     return text in ('1', '1.0', 'true', 'yes', 'y')
 
 
+# Unambiguous two-letter chemical element symbols preserved with standard
+# element capitalization when splitting camelCase material identifiers
+# (e.g. `highCuAlloys2` -> `High Cu alloys 2`; excludes English words like `In`, `As`, `At`, `No`, `He`, `Am`, `Be`).
+_CAMEL_ELEMENT_SYMBOLS: frozenset[str] = frozenset({
+    'Al', 'Ag', 'Au', 'Ba', 'Bi', 'Br', 'Ca', 'Cd', 'Ce', 'Cl', 'Co', 'Cr',
+    'Cu', 'Dy', 'Fe', 'Ga', 'Gd', 'Li', 'Mg', 'Mn', 'Mo', 'Na', 'Nb', 'Nd',
+    'Ni', 'Pb', 'Pd', 'Pr', 'Pt', 'Rh', 'Sb', 'Si', 'Sm', 'Sn', 'Sr', 'Ta',
+    'Tb', 'Te', 'Ti', 'Zn', 'Zr',
+})
+
+
 def humanize_name(raw_name: str, scope: str = '') -> str:
     """
     Automatic plain-English display label generated purely from identifier
@@ -237,11 +248,16 @@ def humanize_name(raw_name: str, scope: str = '') -> str:
     elif re.fullmatch(r'[A-Z]{1,4}\d+[A-Za-z0-9]*', text):
         # Preserve standard alloy / refrigerant / chemical grade codes verbatim (e.g., R410A, S235JR).
         return text
+    elif re.fullmatch(r'(?:EN\s+[A-Z]{2,4}|AA|ISO|DIN|SAE|AISI|UNS)[-\s][A-Z0-9-]+', text):
+        # Preserve hyphenated standard alloy designations verbatim (e.g., EN AW-5754, EN AC-46000).
+        return text
 
     # Split camelCase and underscore/hyphen separators while keeping acronyms intact.
     spaced = re.sub(r'[_-]+', ' ', text)
     spaced = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', ' ', spaced)
     spaced = re.sub(r'(?<=[A-Z])(?=[A-Z][a-z])', ' ', spaced)
+    # Separate a trailing numeric suffix attached to a normal word (e.g. `Alloys2` -> `Alloys 2`).
+    spaced = re.sub(r'(?<=[a-z]{2})(?=\d+\b)', ' ', spaced)
     tokens = [tok for tok in spaced.split() if tok]
     if not tokens:
         return raw_name
@@ -250,6 +266,8 @@ def humanize_name(raw_name: str, scope: str = '') -> str:
     for idx, tok in enumerate(tokens):
         # Preserve short uppercase abbreviations / chemical-like codes (e.g., EAF, PCB, S235JR).
         if tok.isupper() and len(tok) <= 6:
+            formatted.append(tok)
+        elif tok in _CAMEL_ELEMENT_SYMBOLS and len(tokens) > 1:
             formatted.append(tok)
         elif re.search(r'\d', tok) and any(ch.isupper() for ch in tok):
             formatted.append(tok)

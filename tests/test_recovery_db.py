@@ -1345,13 +1345,18 @@ def test_quantitative_metal_wheel_tcs_report_and_figure() -> None:
             plt.close(fig_light)
             plt.close(fig_dark)
 
-            # Compact rounded auto-scaled units & Metal Wheel Sankey banding!
+            # Compact rounded auto-scaled units, shared figure unit (>= 1.0 rule), & Metal Wheel Sankey banding!
             from src import plot_flows
+            from src.recovery_db import humanize_name
             assert plot_flows._format_mass(150_234_567.8, 'kg') == '150 kt'
             assert plot_flows._format_mass(1_460_000_000.0, 'kg') == '1.5 Mt'
             assert plot_flows._format_mass(8_240_000.0, 'kg') == '8.2 kt'
+            assert plot_flows._format_mass(1_040_000.0, 'kg', shared_unit='kt') == '1.0 kt'
+            assert plot_flows._format_mass(949_000.0, 'kg', shared_unit='kt') == '949 t'
             assert plot_flows._format_interval(77_000_000.0, 75_000_000.0, 79_000_000.0, 'kg') == '77 kt [75–79]'
             assert plot_flows._format_interval(100_000_000.0, 100_000_000.0, 100_000_000.0, 'kg') == '100 kt'
+            assert humanize_name('highCuAlloys2') == 'High Cu alloys 2'
+            assert humanize_name('EN AW-5754') == 'EN AW-5754'
 
             fig_mws = plot_flows.figure_for_draws(
                 'mw_quant', run, run.tcs, None, 'kg', 'light', 2030, split='metal_wheel',

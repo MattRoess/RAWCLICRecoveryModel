@@ -52,6 +52,7 @@ _STATIC_DROPDOWNS: dict[str, tuple[str, ...]] = {
     'figures.metal_wheel': ('True', 'False'),
     'figures.sankey_nodes': ('process', 'flow'),
     'figures.sankey_split': ('component_material', 'material', 'component', 'element', 'metal_wheel', 'none'),
+    'figures.sankey_flow_labels': ('True', 'False'),
 }
 
 _FORMAT_HINTS: dict[str, str] = {
@@ -77,6 +78,7 @@ _FORMAT_HINTS: dict[str, str] = {
     'figures.sankey_detail': "Blank = none, or list e.g. 'material; component'",
     'figures.sankey_components_after': "Blank = auto-detect, process number (e.g. '2'), or 'none'",
     'figures.sankey_by_component': "Blank = auto-detect, numbers (e.g. '3, 4'), or 'none'",
+    'figures.sankey_flow_labels': 'Dropdown: True | False (mid-ribbon stream names on major flows)',
     'combine.cases': 'JSON list or semicolon-separated case folders',
     'combine.resources': 'Blank / {} = auto from materials.csv, or JSON object',
 }

@@ -369,18 +369,48 @@ def lookup_alloy_elements(
     if key.lower() in _ELEM_BY_LOWER:
         return {_ELEM_BY_LOWER[key.lower()]: (1.0, 1.0, 1.0)}, False
 
-    # 2. Direct match in alloy_compositions.csv.
-    hit = alloy_index.get(key.lower())
+    # 2. Direct match in alloy_compositions.csv (or stripping trailing numeric suffix).
+    kl = key.lower()
+    hit = alloy_index.get(kl)
     if hit:
         return hit, True
+    stripped_kl = re.sub(r'[\s_-]*\d+$', '', kl).strip()
+    if stripped_kl and stripped_kl != kl and stripped_kl in alloy_index:
+        return alloy_index[stripped_kl], True
+
+    # 2b. Data-driven family fallback inside alloy_compositions.csv using material_rules.csv.
+    eff_rules = rules
+    if eff_rules is None and alloy_index:
+        try:
+            eff_rules = read_material_rules()
+        except Exception:
+            eff_rules = None
+    if eff_rules is not None and alloy_index:
+        info = classify_material_detail(key, 'material', rules=eff_rules)
+        canon = str(info.get('canonical_resource', '')).lower()
+        family_candidates: tuple[str, ...] = ()
+        if canon in ('rare_earth', 'magnet') or 'rareearth' in kl or 'ndfeb' in kl:
+            family_candidates = ('magnetalloysndfeb', 'sinteredndfeb')
+        elif canon == 'copper':
+            if 'bronze' in kl:
+                family_candidates = ('wroughtcusnbronze', 'castcusnbronze', 'purecu')
+            else:
+                family_candidates = ('purecu', 'wroughtcusnbronze')
+        elif canon == 'steel':
+            family_candidates = ('steelandsteelalloys', 'carbonsteel')
+        elif canon == 'aluminium':
+            family_candidates = ('castal', 'wrought5000')
+        for cand in family_candidates:
+            if cand in alloy_index:
+                return alloy_index[cand], True
 
     # 3. Canonical resource fallback -> base element (e.g. generic steel -> Fe).
-    if rules is not None and wheel is not None and carrier_system:
-        mw = lookup_metal_wheel(carrier_system, key, 'material', metal_wheel=wheel, rules=rules)
+    if eff_rules is not None and wheel is not None and carrier_system:
+        mw = lookup_metal_wheel(carrier_system, key, 'material', metal_wheel=wheel, rules=eff_rules)
         if mw is not None and _cell_text(mw.get('element', '')):
             return {_cell_text(mw['element']): (1.0, 1.0, 1.0)}, False
-    if rules is not None:
-        info = classify_material_detail(key, 'material', rules=rules)
+    if eff_rules is not None:
+        info = classify_material_detail(key, 'material', rules=eff_rules)
         canon = str(info.get('canonical_resource', '')).lower()
         if wheel is not None and canon:
             sub = wheel[wheel['carrier_resource'].str.lower() == canon]
@@ -388,6 +418,77 @@ def lookup_alloy_elements(
             if not r1.empty:
                 return {_cell_text(r1.iloc[0]['element']): (1.0, 1.0, 1.0)}, False
     return {'rest': (1.0, 1.0, 1.0)}, False
+
+
+def top_alloy_elements(
+    material_key: str,
+    alloy_index: dict[str, dict[str, tuple[float, float, float]]],
+    *,
+    rules: pd.DataFrame | None = None,
+    wheel: pd.DataFrame | None = None,
+    min_share: float = 0.001,
+    max_elements: int = 5,
+) -> list[str]:
+    """
+    Return the top constituent chemical element symbols (`share_mode >= min_share`,
+    excluding `'rest'`, sorted by descending mass fraction) for `material_key`.
+
+    Returns `[]` for non-metallic streams without elemental metal breakdown
+    (e.g. refrigerants or unspecified `rest`).
+    """
+    comp, _ = lookup_alloy_elements(
+        material_key, alloy_index, rules=rules, wheel=wheel,
+    )
+    items = [
+        (el, vals[1]) for el, vals in comp.items()
+        if el.lower() != 'rest' and vals[1] > 0.0
+    ]
+    if not items:
+        return []
+    items.sort(key=lambda kv: (-kv[1], kv[0]))
+    major = [el for el, share in items if share >= min_share]
+    if not major:
+        major = [items[0][0]]
+    return major[:max_elements]
+
+
+def aggregate_bar_elements(
+    resource_masses: dict[str, float],
+    alloy_index: dict[str, dict[str, tuple[float, float, float]]],
+    *,
+    rules: pd.DataFrame | None = None,
+    wheel: pd.DataFrame | None = None,
+    min_share: float = 0.001,
+    max_elements: int = 6,
+) -> list[tuple[str, float]]:
+    """
+    Mass-weighted constituent chemical elements across a set of entering
+    `{material_key: mass}` streams (excluding `'rest'`), returning
+    `[(element_symbol, mass_fraction), ...]` sorted descending for elements
+    above `min_share`.
+    """
+    elem_mass: dict[str, float] = {}
+    for mat_key, mass_val in (resource_masses or {}).items():
+        if not mat_key or str(mat_key).strip().lower() == 'rest' or mass_val <= 1e-12:
+            continue
+        comp, _ = lookup_alloy_elements(
+            mat_key, alloy_index, rules=rules, wheel=wheel,
+        )
+        for el, vals in comp.items():
+            if el.lower() == 'rest' or vals[1] <= 0.0:
+                continue
+            elem_mass[el] = elem_mass.get(el, 0.0) + float(mass_val) * float(vals[1])
+    total = sum(elem_mass.values())
+    if total <= 1e-12:
+        return []
+    ranked = sorted(
+        ((el, m / total) for el, m in elem_mass.items()),
+        key=lambda kv: (-kv[1], kv[0]),
+    )
+    major = [(el, sh) for el, sh in ranked if sh >= min_share]
+    if not major:
+        major = [ranked[0]]
+    return major[:max_elements]
 
 
 def _sample_triangular(rng: np.random.Generator, lo: float, md: float, hi: float, n: int) -> np.ndarray:

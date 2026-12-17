@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-16 15:25 CET  
+**Last updated:** 2026-12-17 17:04 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -160,13 +160,30 @@
     - `../FigureTests` v0.12.0 audit: **0 faults** across all 9 audited Metal Wheel figures (element & alloy radial wheels in light/dark, full & alloying-zoom element Sankeys, and alloy-level Metal Wheel Sankeys on both L3 and L4 cases); all PNGs visually verified.
     - Added `test_element_level_metal_wheel_and_tc_splits()` in `tests/test_recovery_db.py`.
 
+- **Publication-Grade Sankey Redesign & Alloy/Element Enrichments (`2026-12-17`):**
+  - **Consistent shared figure unit (`>= 1.0` rule) + 2–3 significant digits (`src/plot_flows.py`):** Added `_choose_shared_unit()`, `_scale_value()`, `_sig_num()`/`_compact_num()`, and `_secondary_units_used()`. Every Sankey chooses one primary unit from its largest flow (e.g. `kt`) and keeps every bar, Monte Carlo `[P2.5–P97.5]` interval, and legend value `>= 1.0` in that shared unit (2–3 significant digits), stepping down to a smaller SI unit (`t`, `kg`, `g`) only below `1.0`. Subtitles report the exact active units (e.g. `masses in kt (flows < 1 kt in t)`).
+  - **Neutral grey bars + top column headers + zero ribbon-crossing text boxes (`src/plot_flows.py`):**
+    - Switched all process bars (`PROCESS_BAR = '#4a4a4a'`) and component/per-component bars (`COMPONENT_BAR = '#808080'`) to pure achromatic neutral grey (`is_ink == True` in `FigureTests`), eliminating all bar-vs-ribbon colour collisions, while terminal bars remain strictly role-coded (`RECOVERED_BAR = '#146947'`, `LOSS_BAR = '#a72f10'`, outlined `HANDOFF_BAR = '#d4d4d4'`).
+    - Replaced multi-hex HLS shading (which previously triggered 44 `FigureTests` CVD/normal colour faults) with one verified `FigureTests`-safe base colour per component/family (`RIBBON_SAFE_PALETTE`: `#005ea2`, `#e69f00`, `#56b4e9`, `#cc79a7`, `#785ef0`, `#222255`) shaded cleanly via per-alloy opacity steps (`band_alphas`) with crisp white seams.
+    - Placed column stage headers (`Components`, `Mechanical & pre-treatment`, `Metallurgical recovery`, `Final outputs`) cleanly above the Sankey, placed single-bar labels (`Inflow`, `Dismantling`) on top of their bars, tucked multi-bar intermediate labels into dynamically sized vertical whitespace gaps above each bar, and kept rich terminal output labels in the dedicated right margin with thin grey `PathPatch` leader lines on shifted thin bars.
+  - **Explicit Bar Colour Key, Component-Grouped Legend & Alloy/Element Metadata (`src/plot_flows.py`, `src/alloy_elements.py`, `src/recovery_db.py`):**
+    - Added a balanced single-grid **Bar colour key** above the component-grouped ribbon legend; every legend & bar-key swatch shares identical geometry, gap, row balancing, and `ft2font` cap-height centering.
+    - Added `top_alloy_elements()` and `aggregate_bar_elements()` plus data-driven family fallbacks in `src/alloy_elements.py::lookup_alloy_elements()`, and improved `humanize_name()` in `src/recovery_db.py` to preserve hyphenated EN/ISO alloy grades (`EN AW-5754`) and chemical element capitalization inside camelCase (`highCuAlloys2` → `High Cu alloys 2`).
+    - Terminal recovered metal bars automatically display entering alloy grades + mass-weighted constituent elements (`>= 0.1%`, from `alloy_compositions.csv`); legend alloy entries append constituent elements in brackets; handoff terminal bars never print bare `"Handoff"` and automatically describe destination + contents; redundant technology suffixes and `Steel from Steelmaking` repetitions are cleaned (`Recovered steel`, `Recovered aluminium`, `Recovered copper`); `R1`/`R4` codes are reserved strictly for dedicated `metal_wheel_sankey` views.
+  - **Collision-checked mid-ribbon flow names (`src/params_schema.py`, `src/params_io.py`, `src/plot_flows.py`):** Added `figures.sankey_flow_labels: bool = True` (with `params.xlsx` dropdown & hint), printing deduplicated stream names (`Ferrous`, `Aluminium`, `Copper`, `Steel`, `Sorting loss`, etc.) at cubic-Bezier midpoints only when ribbon thickness and 2D collision checks against all bars, headers, and labels pass cleanly.
+  - **Strictly local gitignored case update (not committed):** Backed up the local gitignored simplified heat-pump case under `data/raw/` to `.history/` and added a single general **Electronics & circuit board treatment** stage routing dismantled electrics & control boards/PCBs in one step into the smelters (including control boards into `Cu_smelting` using exact mass-weighted UNEP Metal Wheel TCs from `RAWCLICMaterials × metal_wheel.csv`) plus plain-English local translations in `data/raw/database_local/translations.csv`. Verified with `02_check_inputs.py` (100% sum-to-1 closure across all groups), `03_run_model.py`, and a 2,000-draw Monte Carlo Sankey run (visual inspection confirmed PCB byproducts resolving automatically in `metal_wheel_sankey_alloying.png`).
+  - **Verification (`2026-12-17`):**
+    - `../FigureTests` v0.12.0 (`font='Luciole'`): **0 faults** across all 5 audited Sankeys (deterministic `total`, deterministic `metal_wheel_sankey`, MC `total`, MC `metal_wheel_sankey`, and public `template` `total` — down from 45 baseline faults).
+    - `99_check_all.py --code`: **10 of 10 suites passed (199/199 tests)**, including new assertions in `tests/test_recovery_db.py` (`17/17`).
+
 ### Full Code Test Verification
 - `99_check_all.py --code`: **10 of 10 test suites passed (199/199 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (17/17), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8).
 - Live browser verification confirmed **0 JS console errors** across Phases A, B, C, Metal Wheel UI controls, and all 6 usability improvements.
 
-### Current Local State & Switching Macs Note (`2026-12-16`)
-- All public code, 9-file common database (`data/database/`, incl. 19-column `metal_wheel.csv` and `alloy_compositions.csv`), Web App (with Metal Wheel toggles & Tab 5 `Metal Wheel` / `Metal Wheel (Elements)` subtabs + alloy & element Metal Wheel / Sankey figures), tests (`199/199`), `USER_GUIDE.md/.pdf`, and `WEBAPP_USER_GUIDE.md/.pdf` are committed and pushed on `origin/main`.
-- On Matthias's Mac, `params.xlsx` and `documentation/PARAMETER_REFERENCE.md` are intentionally restored locally after each public push so his local study selection stays active without leaking any private study name to public GitHub. (Before any future commit touching `params.xlsx`, run `RECOVERY_PUBLIC_ONLY=1 ./.venv/bin/python 00_parameters.py` or `git checkout params.xlsx documentation/PARAMETER_REFERENCE.md`.)
+### Current Local State & Switching Macs Note (`2026-12-17`)
+- Local git ref on this Mac was aligned cleanly with `origin/main` before implementing the `2026-12-17` Sankey upgrades; all public code, tests (`199/199`), and `documentation/gemini/HANDOVER.md` are committed and pushed on `origin/main`.
+- Strictly local/gitignored items kept on disk (never committed): updated local case workbook under `data/raw/` (with `.history/` backup), updated `data/raw/database_local/translations.csv`, today's refreshed Sankeys + structure figures under `figures/`, local `params.xlsx`, `documentation/PARAMETER_REFERENCE.md`, and untracked `data/Archiv.zip`.
+- Note for next session: companion Monte Carlo charts (`over_time.png`, `recovery_rate.png`, `material_fate.png`, `pdf_all.png`, `metal_wheel.png`, `metal_wheel_elements.png`) in the local figure folder are still from `2026-12-16` (before adding the Electronics & PCB stage); run `04_run_monte_carlo.py` locally whenever Matthias wants those refreshed too.
 
 ---
 

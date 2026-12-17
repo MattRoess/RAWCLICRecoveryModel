@@ -559,6 +559,12 @@ class FigureParams:
     # SAFE TO CHANGE: yes.
     sankey_by_component: str = ''
 
+    # PRINT COLLISION-CHECKED STREAM NAMES ON MAJOR SANKEY RIBBONS
+    # (e.g. 'Ferrous', 'Copper', 'Aluminium', 'Sorting loss'). Automatically
+    # skips thin or crowded ribbons so labels never overlap.
+    # SAFE TO CHANGE: yes.
+    sankey_flow_labels: bool = True
+
     def enabled(self) -> list[str]:
         """The formats switched on above, in a fixed order. Not a setting."""
         return [name for name in FORMATS if getattr(self, name)]
