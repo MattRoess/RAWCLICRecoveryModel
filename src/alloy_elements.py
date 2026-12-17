@@ -897,3 +897,258 @@ def evaluate_metal_wheel_elements(
         records=records,
         has_alloy_expansion=has_expansion,
     )
+
+
+# Element-quality classes inside a recovered carrier metal stream (data-driven
+# from `metal_wheel.csv` Rings 1-4 + `tramp_risk`).
+QUALITY_CLASS_ORDER: dict[str, int] = {
+    'base_metal': 0,
+    'functional_alloying': 1,
+    'residual': 2,
+    'tramp': 3,
+}
+QUALITY_CLASS_LABELS: dict[str, str] = {
+    'base_metal': 'Base metal',
+    'functional_alloying': 'Functional alloying',
+    'residual': 'Residual / tolerated',
+    'tramp': 'Tramp / harmful',
+}
+
+
+@dataclass
+class CarrierElementStream:
+    """
+    Post-smelter elemental mass balance and quality-class breakdown for one
+    metallurgical carrier system (e.g. `Al_remelting`, `Fe_steel`, `Cu_smelting`).
+
+    Exact mass conservation holds by construction:
+      `total_main + total_side + total_loss == total_in`
+    """
+    carrier_system: str
+    process_name: str
+    process_num: str
+    hub_element: str
+    in_flows: tuple[str, ...]
+    rec_flows: tuple[str, ...]
+    loss_flows: tuple[str, ...]
+    total_in: float
+    total_main: float
+    total_side: float
+    total_loss: float
+    rest_loss_mass: float
+    elements: list[dict]
+
+    def quality_totals(self) -> dict[str, float]:
+        """Mass reporting to the recovered main stream per quality class."""
+        out: dict[str, float] = {}
+        for rec in self.elements:
+            m = rec['main_mass']
+            if m > 1e-12:
+                qc = rec['quality_class']
+                out[qc] = out.get(qc, 0.0) + m
+        return out
+
+
+def _classify_element_quality(ring_raw: str, tramp_risk: str) -> str:
+    """Map `(wheel_ring, tramp_risk)` from `metal_wheel.csv` to a quality class."""
+    r = _cell_text(ring_raw)
+    tr = _cell_text(tramp_risk).lower()
+    if r.startswith('1_'):
+        return 'base_metal'
+    if tr == 'high':
+        return 'tramp'
+    if r == '2_dissolve_alloy' and tr == 'none':
+        return 'functional_alloying'
+    return 'residual'
+
+
+def partition_smelter_streams(
+    flow_resources: dict[str, dict[str, float]],
+    case_folder: str | Path | None,
+    *,
+    tcs: pd.DataFrame | None = None,
+    db_dir: str | Path = DEFAULT_DB_DIR,
+) -> dict[str, CarrierElementStream]:
+    """
+    Expand entering alloys/materials at every carrier-linked metallurgical
+    process (`Al_remelting`, `Fe_steel`, `Cu_smelting`, ...) into constituent
+    chemical elements via `alloy_compositions.csv` and partition each element
+    across Main (recovered carrier metal), Side (separable co-products /
+    byproducts), and Loss (slag / dross / off-gas) using `metal_wheel.csv`.
+
+    Works identically for deterministic runs (`_terminal_resources_from_flows`)
+    and Monte Carlo expected flows (`_terminal_resources_from_run`).
+    Returns `{carrier_system: CarrierElementStream}`.
+    """
+    if not case_folder or not Path(case_folder).is_dir():
+        return {}
+    from src import case_tables
+    from src.report import (
+        _carrier_edges,
+        _case_local_db,
+        _resolve_tc_type_map,
+    )
+
+    folder_str = str(case_folder)
+    if tcs is None and case_tables.exists(folder_str, 'TCs'):
+        try:
+            tcs = case_tables.read(folder_str, 'TCs')
+        except Exception:
+            tcs = pd.DataFrame()
+    if tcs is None or tcs.empty:
+        return {}
+
+    local_db = _case_local_db(folder_str)
+    _, _, wheel, rules = _resolve_tc_type_map(tcs, folder_str, local_db=local_db)
+    edges = _carrier_edges(tcs, folder_str, wheel, rules, local_db=local_db)
+    if not edges or wheel.empty:
+        return {}
+
+    alloy_df = read_alloy_compositions(db_dir=db_dir, local_db=local_db)
+    alloy_index = _index_alloy_compositions(alloy_df)
+    if not alloy_index:
+        return {}
+
+    flow_id_re = re.compile(r'^F(?P<a>\d+)-(?P<b>\d+)(?:_(?P<what>.+))?$')
+    by_carrier: dict[str, dict] = {}
+    for e in edges:
+        csys = e['carrier_system']
+        b = by_carrier.setdefault(csys, {
+            'in_flows': [], 'rec_flows': [], 'loss_flows': [], 'procs': [], 'pnum': '',
+        })
+        if e['input_flow'] not in b['in_flows']:
+            b['in_flows'].append(e['input_flow'])
+        if e['role'] == 'recovered':
+            if e['output_flow'] not in b['rec_flows']:
+                b['rec_flows'].append(e['output_flow'])
+        else:
+            if e['output_flow'] not in b['loss_flows']:
+                b['loss_flows'].append(e['output_flow'])
+        plbl = translate(e['process'], scope='process', local_db=local_db) if e['process'] else ''
+        if plbl and plbl not in b['procs']:
+            b['procs'].append(plbl)
+        if not b['pnum']:
+            m = flow_id_re.match(str(e['output_flow']))
+            if m and m['a'] != '0':
+                b['pnum'] = m['a']
+
+    out: dict[str, CarrierElementStream] = {}
+    for csys, meta in sorted(by_carrier.items()):
+        sub_w = wheel[wheel['carrier_system'].str.lower() == csys.lower()]
+        r1 = sub_w[sub_w['wheel_ring'].astype(str).str.startswith('1_')]
+        hub_el = _cell_text(r1.iloc[0]['element']) if not r1.empty else csys.split('_')[0]
+
+        entering: dict[str, float] = {}
+        for inf in meta['in_flows']:
+            for rk, mv in (flow_resources.get(inf) or {}).items():
+                if rk and mv > 1e-12:
+                    entering[rk] = entering.get(rk, 0.0) + float(mv)
+        if not entering:
+            continue
+
+        # Pre-compute simulated carrier yield per resource (used for Ring-1 carrier element
+        # so alloy-level and element-level carrier yields stay consistent).
+        sim_rec_by_res: dict[str, float] = {}
+        for rk, in_m in entering.items():
+            rec_m = sum(float((flow_resources.get(rf) or {}).get(rk, 0.0)) for rf in meta['rec_flows'])
+            sim_rec_by_res[rk] = float(np.clip(rec_m / in_m, 0.0, 1.0)) if in_m > 1e-12 else 0.0
+
+        el_acc: dict[str, dict] = {}
+        rest_loss = 0.0
+
+        for res, in_m in entering.items():
+            if res.strip().lower() == 'rest':
+                rest_loss += in_m
+                continue
+            comp, _ = lookup_alloy_elements(
+                res, alloy_index, carrier_system=csys, wheel=wheel, rules=rules,
+            )
+            # Normalize mode shares to exact 1.0 so mass closure is bit-exact.
+            tot_share = sum(v[1] for v in comp.values() if v[1] > 0.0)
+            if tot_share <= 1e-12:
+                rest_loss += in_m
+                continue
+            for el_sym, (_, s_md, _) in comp.items():
+                if s_md <= 0.0:
+                    continue
+                el_in = in_m * (float(s_md) / tot_share)
+                if el_sym.lower() == 'rest':
+                    rest_loss += el_in
+                    continue
+                mw = lookup_metal_wheel(csys, el_sym, 'element', metal_wheel=wheel, rules=rules)
+                ring_raw = _cell_text(mw.get('wheel_ring', '')) if mw else '4_lost_slag_gas'
+                tramp = _cell_text(mw.get('tramp_risk', 'none')).lower() if mw else 'none'
+                side_stream = _cell_text(mw.get('side_stream', '')) if mw else ''
+                loss_sink = _cell_text(mw.get('loss_sink', '')) if mw else ''
+                main_rng, side_rng = metal_wheel_split_ranges(mw)
+                m_md = float(main_rng[1])
+                s_side_md = float(side_rng[1])
+
+                if ring_raw == '1_carrier':
+                    # Use the metal wheel carrier mode (or simulated carrier yield when
+                    # the input is a single-metal carrier alloy, not a composite PCB).
+                    frac_main = m_md if 'rest' in comp else sim_rec_by_res.get(res, m_md)
+                    frac_side = 0.0
+                elif ring_raw == '4_lost_slag_gas':
+                    frac_main, frac_side = 0.0, 0.0
+                else:
+                    tot_ms = m_md + s_side_md
+                    if tot_ms > 1.0:
+                        frac_main = m_md / tot_ms
+                        frac_side = s_side_md / tot_ms
+                    else:
+                        frac_main = m_md
+                        frac_side = s_side_md
+                frac_loss = max(0.0, 1.0 - frac_main - frac_side)
+
+                rec = el_acc.get(el_sym)
+                if rec is None:
+                    rec = {
+                        'element': el_sym,
+                        'in_mass': 0.0,
+                        'main_mass': 0.0,
+                        'side_mass': 0.0,
+                        'loss_mass': 0.0,
+                        'wheel_ring': ring_raw,
+                        'ring_num': _ring_num(ring_raw),
+                        'tramp_risk': tramp,
+                        'quality_class': _classify_element_quality(ring_raw, tramp),
+                        'side_stream': side_stream,
+                        'loss_sink': loss_sink,
+                    }
+                    el_acc[el_sym] = rec
+                rec['in_mass'] += el_in
+                rec['main_mass'] += el_in * frac_main
+                rec['side_mass'] += el_in * frac_side
+                rec['loss_mass'] += el_in * frac_loss
+
+        tot_in = sum(entering.values())
+        tot_main = sum(r['main_mass'] for r in el_acc.values())
+        tot_side = sum(r['side_mass'] for r in el_acc.values())
+        tot_loss = sum(r['loss_mass'] for r in el_acc.values()) + rest_loss
+
+        elem_list: list[dict] = []
+        for rec in el_acc.values():
+            rec['main_share'] = (rec['main_mass'] / tot_main) if tot_main > 1e-12 else 0.0
+            rec['side_share'] = (rec['side_mass'] / tot_side) if tot_side > 1e-12 else 0.0
+            rec['loss_share'] = (rec['loss_mass'] / tot_loss) if tot_loss > 1e-12 else 0.0
+            rec['in_share'] = (rec['in_mass'] / tot_in) if tot_in > 1e-12 else 0.0
+            elem_list.append(rec)
+        elem_list.sort(key=lambda r: (QUALITY_CLASS_ORDER.get(r['quality_class'], 9), -r['main_mass'], -r['in_mass'], r['element']))
+
+        out[csys] = CarrierElementStream(
+            carrier_system=csys,
+            process_name=meta['procs'][0] if meta['procs'] else csys,
+            process_num=meta['pnum'],
+            hub_element=hub_el,
+            in_flows=tuple(meta['in_flows']),
+            rec_flows=tuple(meta['rec_flows']),
+            loss_flows=tuple(meta['loss_flows']),
+            total_in=tot_in,
+            total_main=tot_main,
+            total_side=tot_side,
+            total_loss=tot_loss,
+            rest_loss_mass=rest_loss,
+            elements=elem_list,
+        )
+    return out

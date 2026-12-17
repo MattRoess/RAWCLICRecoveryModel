@@ -285,6 +285,64 @@ def _scale_value(abs_val: float, unit: str, shared_unit: str = '') -> tuple[floa
     return scale_for([abs_val], unit)
 
 
+def _sig3_num(size: float) -> str:
+    """
+    Format a positive or negative number to strictly 3 significant digits
+    without scientific notation (`529`, `236`, `50.2`, `10.7`, `3.49`, `0.405`).
+    """
+    a = abs(size)
+    if a >= 99.95:
+        return f'{size:,.0f}'
+    if a >= 9.995:
+        return f'{size:,.1f}'
+    if a >= 0.9995:
+        return f'{size:,.2f}'
+    if a >= 0.09995:
+        return f'{size:,.3f}'
+    if a >= 0.009995:
+        return f'{size:,.4f}'
+    return f'{size:,.3g}'
+
+
+def _format_mass_sig3(value: float, unit: str = '', shared_unit: str = '') -> str:
+    """
+    Format a mass to 3 significant digits in `shared_unit` whenever `>= 1.0`,
+    stepping down cleanly (`t`, `kg`, `g`) only below `1.0`.
+    """
+    if not np.isfinite(value):
+        return ''
+    if abs(value) <= 1e-12:
+        shown = shared_unit or unit
+        return f'0 {shown}'.strip()
+    if unit and unit in MASS_UNITS:
+        scale, shown = _scale_value(abs(value), unit, shared_unit)
+        return f'{_sig3_num(value * scale)} {shown}'
+    return _sig3_num(value)
+
+
+def _format_pct(frac: float) -> str:
+    """
+    Format a mass fraction (`0..1`) as a plain percentage up to 3 significant
+    digits (`91.7%`, `4.17%`, `0.405%`, `0.063%`, `0.012%`; never scientific notation).
+    """
+    if not np.isfinite(frac) or frac <= 0.0:
+        return '0%'
+    pct = frac * 100.0
+    if pct >= 99.95:
+        return '100%'
+    if pct >= 9.995:
+        return f'{pct:.1f}%'
+    if pct >= 0.9995:
+        return f'{pct:.2f}%'
+    if pct >= 0.09995:
+        return f'{pct:.3f}%'
+    if pct >= 0.00995:
+        return f'{pct:.3f}%'
+    if pct >= 0.0001:
+        return f'{pct * 1e4:.0f} ppm'
+    return '<0.01%'
+
+
 def _format_mass(value: float, unit: str = '', shared_unit: str = '') -> str:
     """
     Format a mass cleanly rounded to 2-3 significant digits in `shared_unit`
@@ -1812,15 +1870,24 @@ def _enrich_terminal_bars(
     *,
     roles: dict[str, str] | None = None,
     element_only: bool = False,
+    unit: str = '',
+    shared_unit: str = '',
+    tcs: pd.DataFrame | None = None,
 ) -> None:
     """
     Enrich terminal output bars with data-driven plain-English details:
-      - Recovered metal bars: list entering Layer-3 alloy grades AND mass-weighted
-        constituent chemical elements (`>= 0.1%`, from `alloy_compositions.csv`).
+      - Recovered metal bars: list entering Layer-3 alloy grades AND exact
+        post-smelter UNEP Metal Wheel element masses (3 significant digits) &
+        percentages (`>= 0.01%`, up to top 8 per stream, marking high-tramp `*`).
+      - Slag / dross bars from carrier smelters: show top lost elements with `%`.
       - Handoff bars: never display bare `"Handoff"`; state clearly what leaves
         and its external treatment route / contents.
     """
-    from src.alloy_elements import CHEMICAL_ELEMENTS, aggregate_bar_elements
+    from src.alloy_elements import (
+        CHEMICAL_ELEMENTS,
+        aggregate_bar_elements,
+        partition_smelter_streams,
+    )
     from src.recovery_db import classify_material_detail
 
     sources = {s for s, _, _ in sankey.links}
@@ -1828,7 +1895,20 @@ def _enrich_terminal_bars(
     if not sink_bars:
         return
 
+    eff_shared = shared_unit or _choose_shared_unit(list(sankey.nodes.values()), unit)
     alloy_idx, rules, wheel = _load_alloy_context(case_folder)
+    smelter_streams = (
+        partition_smelter_streams(terminal_resources, case_folder, tcs=tcs)
+        if (case_folder and not element_only)
+        else {}
+    )
+    rec_flow_stream = {
+        rf: st for st in smelter_streams.values() for rf in st.rec_flows
+    }
+    loss_flow_stream = {
+        lf: st for st in smelter_streams.values() for lf in st.loss_flows
+    }
+
     eff_roles = dict(roles or {})
     for bar, rl in sankey.roles.items():
         eff_roles.setdefault(bar, rl)
@@ -1852,32 +1932,47 @@ def _enrich_terminal_bars(
         sublines: list[str] = []
 
         if role == 'recovered' and res_map and not element_only:
-            all_elems = all(k in CHEMICAL_ELEMENTS for k in ranked_keys)
-            if not all_elems:
-                cur_low = sankey.names.get(bar, '').strip().lower()
-                grade_names = []
-                for k in ranked_keys:
-                    mn = material_name(k)
-                    if mn and mn.lower() not in {g.lower() for g in grade_names}:
-                        grade_names.append(mn)
-                if grade_names and not (len(grade_names) == 1 and grade_names[0].lower() == cur_low):
-                    if len(grade_names) <= 3:
-                        sublines.append('Alloys: ' + ', '.join(grade_names))
-                    else:
-                        sublines.append(
-                            'Alloys: ' + ', '.join(grade_names[:3])
-                            + f' (+{len(grade_names) - 3} more)'
-                        )
-            if alloy_idx:
+            st = rec_flow_stream.get(bar)
+            if st is not None and st.total_main > 1e-12:
+                # Keep `total.png` ultra-clean: at most ONE concise single-line summary
+                # (full elemental breakdown lives in `element_quality_sankey.png`).
+                main_els = sorted(
+                    (e for e in st.elements if e['main_share'] >= 1e-4),
+                    key=lambda e: (-e['main_mass'], e['element']),
+                )
+                if st.total_side > 1e-6 and main_els and main_els[0]['main_share'] >= 0.99:
+                    side_tot = _format_mass_sig3(st.total_side, unit, eff_shared)
+                    sublines.append(f'{main_els[0]["element"]} 100% · side-stream {side_tot}')
+                elif main_els:
+                    top_toks = [
+                        f'{e["element"]}{"*" if e["tramp_risk"] == "high" else ""} {_format_pct(e["main_share"])}'
+                        for e in main_els[:3]
+                    ]
+                    sublines.append(', '.join(top_toks))
+            elif alloy_idx:
                 agg = aggregate_bar_elements(
                     res_map, alloy_idx, rules=rules, wheel=wheel,
-                    min_share=0.001, max_elements=6,
+                    min_share=1e-4, max_elements=3,
                 )
                 if agg:
-                    el_syms = [el for el, _ in agg]
                     cur_txt = sankey.names.get(bar, '').strip()
-                    if not (len(el_syms) == 1 and el_syms[0].lower() == cur_txt.lower()):
-                        sublines.append('Elements: ' + ', '.join(el_syms))
+                    if not (len(agg) == 1 and agg[0][0].lower() == cur_txt.lower()):
+                        sublines.append(', '.join(f'{el} {_format_pct(sh)}' for el, sh in agg))
+
+        elif role == 'loss' and not element_only:
+            st = loss_flow_stream.get(bar)
+            if st is not None and st.total_loss > 1e-12:
+                loss_items: list[tuple[str, float]] = [
+                    (e['element'], e['loss_share'])
+                    for e in st.elements if e['loss_share'] >= 0.02
+                ]
+                if st.rest_loss_mass / st.total_loss >= 0.05:
+                    loss_items.append(('Resin', st.rest_loss_mass / st.total_loss))
+                loss_items.sort(key=lambda kv: -kv[1])
+                if loss_items:
+                    sublines.append(', '.join(
+                        f'{nm} {_format_pct(sh)}' for nm, sh in loss_items[:3]
+                    ))
 
         elif role == 'handoff':
             cur = sankey.names.get(bar, '').strip()
@@ -1889,41 +1984,31 @@ def _enrich_terminal_bars(
                     if c:
                         canon_counts[c] = canon_counts.get(c, 0.0) + mv
             dom_canon = max(canon_counts, key=canon_counts.get) if canon_counts else ''
-            # Replace bare/generic handoff names with a clear plain-English title.
+            # Put external route directly in the bar title so it stays 1-2 crisp lines.
             if not cur or cur.lower() == 'handoff' or cur.lower().startswith('handed off at '):
                 if dom_canon == 'refrigerant':
                     sankey.names[bar] = 'Refrigerants (external treatment)'
                 elif dom_canon in ('rare_earth', 'magnet'):
-                    sankey.names[bar] = 'Rare earth magnets (external recovery)'
+                    sankey.names[bar] = 'Magnets (external recycling)'
                 elif dom_canon in ('pcb', 'electronics'):
-                    sankey.names[bar] = 'Electronics & control boards (EEE recycling)'
+                    sankey.names[bar] = 'Electronics (external recycling)'
                 elif ranked_keys:
                     sankey.names[bar] = f'{material_name(ranked_keys[0])} (external recycling)'
                 else:
                     sankey.names[bar] = 'External recycling stream'
             elif 'external' not in cur.lower() and 'recycling' not in cur.lower() and 'treatment' not in cur.lower():
                 if dom_canon == 'refrigerant':
-                    sublines.append('External reclamation / destruction')
-                elif dom_canon in ('rare_earth', 'magnet'):
-                    sublines.append('External specialized magnet recovery')
-                elif dom_canon in ('pcb', 'electronics'):
-                    sublines.append('External electronics recycling')
+                    sankey.names[bar] = f'{cur} (external treatment)'
                 else:
-                    sublines.append('External recycling / treatment')
+                    sankey.names[bar] = f'{cur} (external recycling)'
 
-            if ranked_keys and not element_only:
-                disp = [material_name(k) for k in ranked_keys[:4]]
-                tail = f' (+{len(ranked_keys) - 4})' if len(ranked_keys) > 4 else ''
-                bar_title_low = sankey.names.get(bar, '').strip().lower()
-                if not (len(disp) == 1 and disp[0].strip().lower() in bar_title_low):
-                    sublines.append('Includes: ' + ', '.join(disp) + tail)
-                if alloy_idx and dom_canon in ('rare_earth', 'magnet', 'pcb', 'electronics', 'copper', 'steel', 'aluminium'):
-                    agg = aggregate_bar_elements(
-                        res_map, alloy_idx, rules=rules, wheel=wheel,
-                        min_share=0.001, max_elements=5,
-                    )
-                    if agg:
-                        sublines.append('Elements: ' + ', '.join(el for el, _ in agg))
+            if ranked_keys and not element_only and alloy_idx and dom_canon in ('rare_earth', 'magnet'):
+                agg = aggregate_bar_elements(
+                    res_map, alloy_idx, rules=rules, wheel=wheel,
+                    min_share=0.005, max_elements=3,
+                )
+                if agg:
+                    sublines.append(', '.join(f'{el} {_format_pct(sh)}' for el, sh in agg))
 
         if sublines:
             sankey.node_sublines[bar] = sublines
@@ -2084,7 +2169,16 @@ def render(nodes, links, column, title, subtitle, theme: str,
            node_sublines: dict[str, list[str]] | None = None,
            process_labels: dict[str, str] | None = None,
            legend_title: str = '',
-           show_bar_key: bool = True):
+           show_bar_key: bool = True,
+           pin_sinks_right: bool = True,
+           col_header_overrides: dict[int, str] | None = None,
+           bar_key_overrides: list[tuple[str, str, str]] | None = None,
+           bar_key_title: str = 'Bar colour key:',
+           skip_mass_on_nodes: set[str] | None = None,
+           footer_notes: list[str] | None = None,
+           link_colours: dict[tuple[str, str], str] | None = None,
+           col_order_override: dict[int, list[str]] | None = None,
+           sig3_masses: bool = False):
     """
     Lay out and draw a publication-grade Sankey diagram. Bar height and ribbon
     width represent mass in one consistent shared figure unit (`>= 1.0` rule,
@@ -2123,18 +2217,23 @@ def render(nodes, links, column, title, subtitle, theme: str,
     base_right = 290 if intervals else 235
     base_gap = 58 if intervals else 44
 
-    # Columns: outputs (bars nothing leaves) all go to the far right.
+    # Columns: outputs (bars nothing leaves) go to the far right unless `pin_sinks_right=False`.
     sources = {s for s, _, _ in links}
     max_col = max(column.values(), default=0)
     columns: dict[int, list[str]] = {}
     for node in nodes:
-        index = max_col if (max_col > 0 and node not in sources) else column[node]
+        index = max_col if (pin_sinks_right and max_col > 0 and node not in sources) else column[node]
         columns.setdefault(index, []).append(node)
 
-    # Order within a column: biggest first in col 0, then barycentre of feeders.
+    # Order within a column: honour explicit caller order if supplied, else biggest
+    # first in col 0 and barycentre of feeders downstream.
     order: dict[str, int] = {}
+    col_order_override = col_order_override or {}
     for index in sorted(columns):
-        if index == 0:
+        if index in col_order_override:
+            rank = {n: i for i, n in enumerate(col_order_override[index])}
+            columns[index].sort(key=lambda n: (rank.get(n, 9999), -nodes[n]))
+        elif index == 0:
             columns[index].sort(key=lambda n: -nodes[n])
         else:
             def barycentre(node: str) -> float:
@@ -2148,13 +2247,21 @@ def render(nodes, links, column, title, subtitle, theme: str,
     col_mode: dict[int, str] = {}
     col_headers: dict[int, str] = {}
     short_overrides: dict[str, str] = {}
+    col_header_overrides = col_header_overrides or {}
     for index, group in sorted(columns.items()):
+        has_cont = any(n in sources for n in group)
+        has_term = any(n not in sources for n in group)
         if index in label_sides:
             col_mode[index] = f'side_{label_sides[index]}'
         elif index == max_col:
             col_mode[index] = 'terminal_right'
             if max_col > 0:
                 col_headers[index] = 'Final outputs'
+        elif not pin_sinks_right and has_cont and has_term:
+            col_mode[index] = 'mixed_exit'
+            hdr, overrides = _infer_column_header(index, max_col, group, process_labels, names)
+            col_headers[index] = hdr
+            short_overrides.update(overrides)
         elif len(group) == 1:
             col_mode[index] = 'top_single'
         elif len(group) <= 8:
@@ -2164,25 +2271,38 @@ def render(nodes, links, column, title, subtitle, theme: str,
             short_overrides.update(overrides)
         else:
             col_mode[index] = 'side_right'
+        if index in col_header_overrides:
+            col_headers[index] = col_header_overrides[index]
 
     # Format every bar's text block once so margins, gaps, and collision boxes are exact.
+    skip_mass_on_nodes = skip_mass_on_nodes or set()
     node_texts: dict[str, tuple[str, str]] = {}
     node_line_counts: dict[str, int] = {}
     for index, group in columns.items():
         mode_here = col_mode[index]
-        wrap_w = NAME_WRAP_MID if mode_here in ('top_multi', 'top_single') else NAME_WRAP
         for node in group:
+            is_above = (
+                mode_here in ('top_multi', 'top_single')
+                or (mode_here == 'mixed_exit' and node in sources)
+            )
+            wrap_w = NAME_WRAP_MID if is_above else (42 if node in skip_mass_on_nodes else NAME_WRAP)
             raw_name = short_overrides.get(node) or names.get(node) or plain_label(node, 'flow')
             wrapped_name = '\n'.join(textwrap.wrap(raw_name, wrap_w)) or raw_name
-            if intervals and node in intervals:
-                low, high = intervals[node]
-                num_txt = _format_interval(nodes[node], low, high, unit, eff_shared)
+            if node in skip_mass_on_nodes:
+                lines_list = [wrapped_name]
             else:
-                num_txt = _format_mass(nodes[node], unit, eff_shared)
-            lines_list = [wrapped_name, num_txt]
-            if mode_here == 'terminal_right' and node in node_sublines:
+                if intervals and node in intervals:
+                    low, high = intervals[node]
+                    num_txt = _format_interval(nodes[node], low, high, unit, eff_shared)
+                elif sig3_masses:
+                    num_txt = _format_mass_sig3(nodes[node], unit, eff_shared)
+                else:
+                    num_txt = _format_mass(nodes[node], unit, eff_shared)
+                lines_list = [wrapped_name, num_txt]
+            if (mode_here == 'terminal_right' or (mode_here == 'mixed_exit' and node not in sources)) and node in node_sublines:
+                sub_wrap = 32 if mode_here == 'mixed_exit' else 44
                 for sub in node_sublines[node]:
-                    wrapped_sub = '\n'.join(textwrap.wrap(sub, 38)) or sub
+                    wrapped_sub = '\n'.join(textwrap.wrap(sub, sub_wrap)) or sub
                     lines_list.append(wrapped_sub)
             full_text = '\n'.join(lines_list)
             node_texts[node] = (wrapped_name, full_text)
@@ -2192,8 +2312,11 @@ def render(nodes, links, column, title, subtitle, theme: str,
     colour = {node: _role_colour(node, roles, sources) for node in nodes}
     colour.update(node_colours or {})
     r_col_override = ribbon_colours or {}
+    link_col_override = link_colours or {}
 
     def _unsplit_ribbon_colour(s: str, t: str) -> str:
+        if (s, t) in link_col_override:
+            return link_col_override[(s, t)]
         # Terminal bars carry strong semantic colour (recovered green, loss red, handoff grey).
         if t not in sources and colour.get(t) in (RECOVERED_BAR, LOSS_BAR):
             return colour[t]
@@ -2205,9 +2328,11 @@ def render(nodes, links, column, title, subtitle, theme: str,
             return colour[s]
         return RIBBON_SAFE_PALETTE[0]
 
-    # Build Bar-Role Colour Key entries (only for bar roles actually drawn).
+    # Build Bar-Role Colour Key entries (only for bar roles actually drawn, or caller overrides).
     bar_key_items: list[tuple[str, str, str]] = []
-    if show_bar_key:
+    if bar_key_overrides is not None:
+        bar_key_items = list(bar_key_overrides)
+    elif show_bar_key:
         present_proc = any(_is_process(n) for n in nodes)
         present_comp = any(_is_component(n) for n in nodes)
         present_rec = any(n not in sources and colour[n] == RECOVERED_BAR for n in nodes)
@@ -2335,7 +2460,7 @@ def render(nodes, links, column, title, subtitle, theme: str,
         n_lines_0 = node_line_counts[group[0]]
         if m_here == 'top_single':
             top_label_clearance = max(top_label_clearance, n_lines_0 * 13.5 + 14)
-        elif m_here == 'top_multi':
+        elif m_here == 'top_multi' or (m_here == 'mixed_exit' and group[0] in sources):
             top_label_clearance = max(top_label_clearance, n_lines_0 * 12.5 + 36)
     has_any_header = bool(col_headers)
     if has_any_header:
@@ -2344,21 +2469,42 @@ def render(nodes, links, column, title, subtitle, theme: str,
     header_y = subtitle_bottom + 24
 
     # Compute required inter-bar vertical gaps per column (guarantees every above-bar
-    # label in `top_multi` columns fits completely in whitespace above its bar!).
+    # label fits completely in whitespace above its bar, while compact right-margin
+    # element columns use clean tight spacing).
     col_gaps: dict[int, list[float]] = {}
     for index, group in columns.items():
         gaps_here: list[float] = []
+        m_here = col_mode[index]
         for pos in range(1, len(group)):
-            if col_mode[index] == 'top_multi':
+            if m_here == 'top_multi' or (m_here == 'mixed_exit' and group[pos] in sources):
                 need = node_line_counts[group[pos]] * 12.5 + 18
+                if m_here == 'mixed_exit' and group[pos - 1] not in sources:
+                    prev_half = 0.5 * (node_line_counts[group[pos - 1]] * 13.0 + 6.0)
+                    need = max(need, prev_half + node_line_counts[group[pos]] * 13.0 + 20.0)
                 gaps_here.append(max(base_gap, need))
+            elif m_here == 'terminal_right' and len(group) > 12:
+                # Extra breathing room when switching carrier streams (`EQ_EL::<csys>::...`)
+                prev_parts = group[pos - 1].split('::')
+                cur_parts = group[pos].split('::')
+                if len(prev_parts) >= 2 and len(cur_parts) >= 2 and prev_parts[1] != cur_parts[1]:
+                    gaps_here.append(24.0)
+                else:
+                    gaps_here.append(17.0)
+            elif m_here == 'mixed_exit':
+                prev_half = (
+                    0.5 * (node_line_counts[group[pos - 1]] * 12.8 + 4.0)
+                    if group[pos - 1] not in sources else 0.0
+                )
+                cur_half = 0.5 * (node_line_counts[group[pos]] * 12.8 + 4.0)
+                gaps_here.append(max(26.0, base_gap * 0.7, prev_half + cur_half + 8.0))
             else:
                 gaps_here.append(base_gap)
         col_gaps[index] = gaps_here
 
     max_gap_sum = max((sum(g) for g in col_gaps.values()), default=0.0)
     tallest = max(sum(nodes[n] for n in group) for group in columns.values())
-    min_usable = max(360.0, max_gap_sum + 320.0)
+    dense_term = any(col_mode[i] == 'terminal_right' and len(g) > 12 for i, g in columns.items())
+    min_usable = max(560.0 if dense_term else 360.0, max_gap_sum + (380.0 if dense_term else 320.0))
     plot_height = max(base_height, int(np.ceil(top + bottom + min_usable)))
     usable = plot_height - top - bottom
     scale = (usable - max_gap_sum) / tallest if tallest else 1.0
@@ -2396,13 +2542,14 @@ def render(nodes, links, column, title, subtitle, theme: str,
         group = columns[index]
         if mode_here == 'terminal_right':
             # Two-pass de-overlap so thin terminal bars stay cleanly spaced and linked by leaders.
+            compact_list = len(group) > 12 and all(n in skip_mass_on_nodes for n in group)
             items_t: list[dict] = []
             for node in group:
                 x, y, size = box[node]
                 _, full_text = node_texts[node]
                 n_lines = full_text.count('\n') + 1
                 max_ch = max(len(ln) for ln in full_text.split('\n'))
-                h_est = n_lines * 13.4 + 6.0
+                h_est = (n_lines * 11.8 + 3.5) if compact_list else (n_lines * 13.4 + 6.0)
                 w_est = max_ch * 5.7 + 8.0
                 mid_y = y + size / 2.0
                 items_t.append(dict(
@@ -2411,10 +2558,11 @@ def render(nodes, links, column, title, subtitle, theme: str,
                     full_text=full_text, h=h_est, w=w_est,
                 ))
             # Forward pass: push overlapping labels downward.
+            v_pad = 5.5 if compact_list else 5.0
             for i in range(1, len(items_t)):
                 prev = items_t[i - 1]
                 cur = items_t[i]
-                min_y = prev['text_y'] + 0.5 * (prev['h'] + cur['h']) + 5.0
+                min_y = prev['text_y'] + 0.5 * (prev['h'] + cur['h']) + v_pad
                 if cur['text_y'] < min_y:
                     cur['text_y'] = min_y
             for it in items_t:
@@ -2427,6 +2575,54 @@ def render(nodes, links, column, title, subtitle, theme: str,
                 placed_labels.append((
                     it['node'], it['text_x'], it['text_y'], it['full_text'],
                     'left', 'center', text_size, shifted, it['mid_y'], shifted, rect,
+                ))
+                max_label_bottom = max(max_label_bottom, rect[3])
+            continue
+
+        if mode_here == 'mixed_exit':
+            # Continuing bars get clean above-bar labels; terminating exits in the
+            # same column get clean right-of-bar labels in the open gap with de-overlap.
+            term_items: list[dict] = []
+            for node in group:
+                x, y, size = box[node]
+                _, full_text = node_texts[node]
+                n_lines = full_text.count('\n') + 1
+                max_ch = max(len(ln) for ln in full_text.split('\n'))
+                if node in sources:
+                    h_est = n_lines * 12.0 + 4.0
+                    w_est = max_ch * 5.5 + 8.0
+                    text_x = x + node_width / 2.0
+                    text_y = y - 5.0
+                    rect = (text_x - w_est / 2.0, text_y - h_est, text_x + w_est / 2.0, text_y + 1.0)
+                    occupied_rects.append(rect)
+                    placed_labels.append((
+                        node, text_x, text_y, full_text, 'center', 'bottom', mid_text_size,
+                        True, y + size / 2.0, False, rect,
+                    ))
+                else:
+                    h_est = n_lines * 12.4 + 5.0
+                    w_est = max_ch * 5.5 + 8.0
+                    mid_y = y + size / 2.0
+                    term_items.append(dict(
+                        node=node, x=x, y=y, size=size, mid_y=mid_y,
+                        text_x=x + node_width + 10.0, text_y=mid_y,
+                        full_text=full_text, h=h_est, w=w_est,
+                    ))
+            for i in range(1, len(term_items)):
+                prev, cur = term_items[i - 1], term_items[i]
+                min_y = prev['text_y'] + 0.5 * (prev['h'] + cur['h']) + 4.0
+                if cur['text_y'] < min_y:
+                    cur['text_y'] = min_y
+            for it in term_items:
+                shifted = abs(it['text_y'] - it['mid_y']) > 2.5
+                rect = (
+                    it['text_x'] - 2, it['text_y'] - it['h'] / 2.0,
+                    it['text_x'] + it['w'], it['text_y'] + it['h'] / 2.0,
+                )
+                occupied_rects.append(rect)
+                placed_labels.append((
+                    it['node'], it['text_x'], it['text_y'], it['full_text'],
+                    'left', 'center', mid_text_size, shifted, it['mid_y'], shifted, rect,
                 ))
                 max_label_bottom = max(max_label_bottom, rect[3])
             continue
@@ -2491,14 +2687,18 @@ def render(nodes, links, column, title, subtitle, theme: str,
 
     plot_height = max(plot_height, int(np.ceil(max_label_bottom + bottom)))
 
-    # Calculate total footer height (Bar Key + optional divider + Ribbon Legend).
+    # Calculate total footer height (Bar Key + Ribbon Legend + optional Footer Notes).
+    footer_notes = [ln for ln in (footer_notes or []) if str(ln).strip()]
     footer_height = 0.0
     bar_key_y0 = plot_height + 16.0
     if bar_key_items:
         footer_height += 16.0 + 18.0 + bar_key_height + 10.0
     legend_y0 = plot_height + footer_height + 14.0
     if placed_legend:
-        footer_height += 14.0 + (20.0 if legend_title else 4.0) + legend_block_height + 16.0
+        footer_height += 14.0 + (20.0 if legend_title else 4.0) + legend_block_height + 12.0
+    notes_y0 = plot_height + footer_height + 10.0
+    if footer_notes:
+        footer_height += 10.0 + len(footer_notes) * 16.5 + 14.0
     height = int(np.ceil(plot_height + footer_height))
 
     figure, axes, colours = canvas(width, height, theme)
@@ -2657,10 +2857,10 @@ def render(nodes, links, column, title, subtitle, theme: str,
                 bbox=dict(facecolor=colours['bg'], edgecolor='none', alpha=0.86, pad=1.6),
             )
 
-    # Footer Part 1: Explicit Bar-Role Colour Key.
+    # Footer Part 1: Explicit Bar-Role / Quality Colour Key.
     if bar_key_items:
         _draw_stroke([(left, plot_height + 4.0), (width - left, plot_height + 4.0)], colours['rule'], 0.8, zorder=2)
-        axes.text(left, bar_key_y0 + 5.0, 'Bar colour key:', fontsize=legend_size,
+        axes.text(left, bar_key_y0 + 5.0, bar_key_title, fontsize=legend_size,
                   color=colours['sub'], fontweight='normal', ha='left', va='center',
                   parse_math=False)
         for bk_y, bk_col, bk_lbl, fill_hex, edge_hex in placed_bar_key:
@@ -2704,43 +2904,57 @@ def render(nodes, links, column, title, subtitle, theme: str,
                                   color=colours['node'], ha='left', va='center', parse_math=False)
                 bar_text_targets.append((t_leg, ly + 5.0))
 
+    # Footer Part 3: Optional concise stream-quality summary lines.
+    if footer_notes:
+        _draw_stroke([(left, notes_y0 - 6.0), (width - left, notes_y0 - 6.0)], colours['rule'], 0.8, zorder=2)
+        for ni, n_line in enumerate(footer_notes):
+            axes.text(left, notes_y0 + ni * 16.5 + 4.0, n_line, fontsize=legend_size,
+                      color=colours['sub'] if ni == 0 else colours['node'],
+                      fontweight='normal', ha='left', va='center', parse_math=False)
+
     # Align every unshifted bar label and legend key to the exact vertical middle
     # of its bar/swatch using the active font's real cap height and last-line baseline.
-    if bar_text_targets:
-        from matplotlib import ft2font
-        from matplotlib.font_manager import findfont, get_font
-        from matplotlib.text import Text
-        figure.canvas.draw()
-        renderer = figure.canvas.get_renderer()
-        pt_px = renderer.points_to_pixels(1.0)
-        no_scale = getattr(ft2font, 'LoadFlags', None)
-        no_scale_flag = no_scale.NO_SCALE if no_scale is not None else ft2font.LOAD_NO_SCALE
-        cap_cache: dict[str, float] = {}
-        for t_obj, target_mid_y in bar_text_targets:
-            try:
-                layout_box, info, _ = t_obj._get_layout(renderer)
-                ext = Text.get_window_extent(t_obj, renderer)
-                anchor = ext.y0 - layout_box.y0
-                baselines = [
-                    anchor + (item[2][1] if len(item) == 3 else item[3])
-                    for item in info if item[0].strip()
-                ]
-                if not baselines:
-                    continue
-                fpath = findfont(t_obj.get_fontproperties())
-                if fpath not in cap_cache:
-                    fnt = get_font(fpath)
-                    cap_cache[fpath] = fnt.load_char(ord('H'), flags=no_scale_flag).horiBearingY / fnt.units_per_EM
-                sz_px = renderer.points_to_pixels(t_obj.get_fontsize())
-                cap_mid_px = 0.5 * ((baselines[0] + cap_cache[fpath] * sz_px) + baselines[-1])
-                bar_mid_px = axes.transData.transform((0.0, target_mid_y))[1]
-                # Display y increases upwards; data y in canvas() increases downwards.
-                delta_pt = (cap_mid_px - bar_mid_px) / pt_px
-                if abs(delta_pt) > 0.05:
-                    t_obj.set_y(float(t_obj.get_position()[1]) + delta_pt)
-            except Exception:
-                continue
+    _align_cap_centers(figure, axes, bar_text_targets)
     return figure
+
+
+def _align_cap_centers(figure, axes, bar_text_targets: list[tuple]) -> None:
+    """Shift text objects vertically so cap-height middle matches `target_mid_y`."""
+    if not bar_text_targets:
+        return
+    from matplotlib import ft2font
+    from matplotlib.font_manager import findfont, get_font
+    from matplotlib.text import Text
+    figure.canvas.draw()
+    renderer = figure.canvas.get_renderer()
+    pt_px = renderer.points_to_pixels(1.0)
+    no_scale = getattr(ft2font, 'LoadFlags', None)
+    no_scale_flag = no_scale.NO_SCALE if no_scale is not None else ft2font.LOAD_NO_SCALE
+    cap_cache: dict[str, float] = {}
+    for t_obj, target_mid_y in bar_text_targets:
+        try:
+            layout_box, info, _ = t_obj._get_layout(renderer)
+            ext = Text.get_window_extent(t_obj, renderer)
+            anchor = ext.y0 - layout_box.y0
+            baselines = [
+                anchor + (item[2][1] if len(item) == 3 else item[3])
+                for item in info if item[0].strip()
+            ]
+            if not baselines:
+                continue
+            fpath = findfont(t_obj.get_fontproperties())
+            if fpath not in cap_cache:
+                fnt = get_font(fpath)
+                cap_cache[fpath] = fnt.load_char(ord('H'), flags=no_scale_flag).horiBearingY / fnt.units_per_EM
+            sz_px = renderer.points_to_pixels(t_obj.get_fontsize())
+            cap_mid_px = 0.5 * ((baselines[0] + cap_cache[fpath] * sz_px) + baselines[-1])
+            bar_mid_px = axes.transData.transform((0.0, target_mid_y))[1]
+            # Display y increases upwards; data y in canvas() increases downwards.
+            delta_pt = (cap_mid_px - bar_mid_px) / pt_px
+            if abs(delta_pt) > 0.05:
+                t_obj.set_y(float(t_obj.get_position()[1]) + delta_pt)
+        except Exception:
+            continue
 
 
 def _patch_filled(x0, x1, top0, top1, thickness, shade) -> PathPatch:
@@ -2866,12 +3080,13 @@ def figure_for(case: str, edges, flows, element: str | None, unit: str, theme: s
     if eff_split == 'metal_wheel' and not mw_active:
         return None
 
+    shared_u = _choose_shared_unit(list(sankey.nodes.values()), unit)
     _enrich_terminal_bars(
         sankey, term_res, eff_folder,
         roles=roles, element_only=bool(element),
+        unit=unit, shared_unit=shared_u,
     )
 
-    shared_u = _choose_shared_unit(list(sankey.nodes.values()), unit)
     sec_u = _secondary_units_used(sankey, unit, shared_u)
     unit_txt = _unit_phrase(unit, shared_u, sec_u)
     case_disp = plain_label(case)
@@ -3023,9 +3238,11 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
             )
             if eff_split == 'metal_wheel' and not mw_active:
                 return None
+            shared_u = _choose_shared_unit(list(sankey.nodes.values()), unit)
             _enrich_terminal_bars(
                 sankey, term_res, case_folder,
                 roles=roles, element_only=bool(element),
+                unit=unit, shared_unit=shared_u, tcs=tcs,
             )
             intervals = {bar: tuple(float(x) for x in np.percentile(arr, [2.5, 97.5]))
                          for bar, arr in sankey.node_draws.items()}
@@ -3034,7 +3251,6 @@ def figure_for_draws(case: str, run, tcs, element: str | None, unit: str,
                 else {pair: tuple(float(x) for x in np.percentile(arr, [2.5, 97.5]))
                       for pair, arr in sankey.link_draws.items()}
             )
-            shared_u = _choose_shared_unit(list(sankey.nodes.values()), unit)
             sec_u = _secondary_units_used(sankey, unit, shared_u)
             unit_txt = _unit_phrase(unit, shared_u, sec_u)
             subtitle = (f'{which}{_reading("process", eff_split)}Monte Carlo '
@@ -3141,12 +3357,13 @@ def _flow_figure_for_draws(run, tcs, element, unit, theme, year, roles, title,
     )
     if split == 'metal_wheel' and not mw_active:
         return None
+    shared_u = _choose_shared_unit(list(sankey.nodes.values()), unit)
     _enrich_terminal_bars(
         sankey, term_res or {}, case_folder,
         roles=roles, element_only=bool(element),
+        unit=unit, shared_unit=shared_u, tcs=tcs,
     )
     note = f' {len(open_)} transfer(s) omitted.' if open_ else ''
-    shared_u = _choose_shared_unit(list(sankey.nodes.values()), unit)
     sec_u = _secondary_units_used(sankey, unit, shared_u)
     unit_txt = _unit_phrase(unit, shared_u, sec_u)
     subtitle = (f'{which}{_reading("flow", split)}Monte Carlo ({run.values.shape[1]:,} runs; '
@@ -3324,12 +3541,33 @@ def figure_metal_wheel_sankey_elements(
         lo, hi = np.percentile(arr, [2.5, 97.5])
         intervals[cid] = (float(lo), float(hi))
 
+    # Total entering mass per carrier wheel (all rings, including Ring 1) so
+    # each element bar shows its true 3-sig-digit % share of its carrier wheel.
+    carrier_full_total: dict[str, float] = {}
+    for rec in res.records:
+        carrier_full_total[rec['carrier_system']] = (
+            carrier_full_total.get(rec['carrier_system'], 0.0) + float(rec['in_mean'])
+        )
+
+    elem_carrier_denom: dict[str, float] = {}
+    for rec in recs:
+        csys = rec['carrier_system']
+        ek_raw, _ = _elem_bar_key_label(rec)
+        eid = f'ELEM::{ek_raw}' if ek_raw in kept_elems else 'ELEM::__OTHER__'
+        if eid not in elem_carrier_denom:
+            elem_carrier_denom[eid] = carrier_full_total.get(csys, 0.0)
+
     for eid, arr in elem_draws.items():
         m = float(arr.mean())
         if m <= 1e-12:
             continue
         nodes[eid] = m
-        names[eid] = elem_names[eid]
+        denom = elem_carrier_denom.get(eid, 0.0)
+        if denom > 1e-12 and eid != 'ELEM::__OTHER__':
+            pct_str = _format_pct(m / denom)
+            names[eid] = f'{elem_names[eid]} ({pct_str})'
+        else:
+            names[eid] = elem_names[eid]
         roles[eid] = 'intermediate'
         dom = max(elem_outcome_mass[eid].items(), key=lambda kv: kv[1])[0]
         node_colours[eid] = MW_OUTCOME_COLOUR.get(dom, NEUTRAL)
@@ -3396,9 +3634,9 @@ def figure_metal_wheel_sankey_elements(
     sec_u = _secondary_units_used(sankey, unit, shared_u)
     unit_txt = _unit_phrase(unit, shared_u, sec_u)
     basis_note = (
-        'Alloys expanded via RAWCLICMaterials; R1–R4 Main/Side/Loss splits from UNEP Metal Wheel.'
+        'Alloy compositions expanded to chemical elements; Main, Side, and Loss splits follow the Metal Wheel.'
         if res.has_alloy_expansion
-        else 'Direct Layer-4 elemental flows partitioned across UNEP Metal Wheel Rings 1–4.'
+        else 'Direct elemental flows partitioned across Metal Wheel metallurgical outcomes.'
     )
     if exclude_carriers:
         title = f'{case_disp} — alloying, tramp & slag-loss elements (Metal Wheel){yr_txt}'
@@ -3421,6 +3659,1064 @@ def figure_metal_wheel_sankey_elements(
         case_folder=case_folder,
         show_flow_labels=False,
         show_bar_key=False,
+    )
+
+
+# Element quality class colour map (strictly drawn from our 7 verified
+# FigureTests-safe chromatic colours + neutral grey -> guaranteed 0 colour faults).
+QUALITY_COLOURS: dict[str, str] = {
+    'base_metal': RECOVERED_BAR,          # #146947 forest green
+    'functional_alloying': '#005ea2',     # USWDS strong blue
+    'residual': '#e69f00',                # Okabe-Ito amber
+    'tramp': LOSS_BAR,                    # #a72f10 terracotta red
+    'side_stream': '#785ef0',             # IBM violet (EEE / smelter side streams)
+    'loss': COMPONENT_BAR,                # #808080 pure neutral grey
+}
+QUALITY_LABELS: dict[str, str] = {
+    'base_metal': 'Base metal',
+    'functional_alloying': 'Functional alloying',
+    'residual': 'Residual / tolerated',
+    'tramp': 'Tramp / harmful',
+    'side_stream': 'Side-stream byproduct',
+    'loss': 'Lost (slag, dross, off-gas)',
+}
+
+
+def _group_side_streams(st, adj: float) -> list[dict]:
+    """
+    Group separable smelter side-stream elements from a `CarrierElementStream`
+    into distinct metallurgical recovery circuits (`Ag` anode slimes, `Ni`
+    electrolyte bleed, `Sn` converter dust/slag, `Zn` fuming oxide, etc.)
+    strictly from `metal_wheel.csv`'s `side_stream` and `wheel_ring` metadata.
+    """
+    hub = st.hub_element
+    circuit_order = {'slimes': 0, 'bleed': 1, 'converter': 2, 'dust': 3, 'other': 4}
+    buckets: dict[str, list[dict]] = {}
+    for rec in st.elements:
+        sm = rec['side_mass'] * adj
+        if sm <= 1e-12:
+            continue
+        el = rec['element']
+        ss = str(rec.get('side_stream', '')).lower()
+        ring = str(rec.get('wheel_ring', ''))
+        if 'slime' in ss or 'precious' in ss or (
+            ring == '2_dissolve_refinable' and el in {'Ag', 'Au', 'Pd', 'Pt', 'Rh', 'Se', 'Te'}
+        ):
+            ck = 'slimes'
+        elif 'electrolyte' in ss or 'niso4' in ss or el in {'Ni', 'Co'}:
+            ck = 'bleed'
+        elif 'converter' in ss or 'tbrc' in ss or 'sn-pb' in ss or el in {'Sn', 'Pb', 'Sb', 'Bi', 'In'}:
+            ck = 'converter'
+        elif 'flue' in ss or 'krs' in ss or 'waelz' in ss or 'oxide' in ss or el in {'Zn', 'Cd', 'Ga', 'Ge'}:
+            ck = 'dust'
+        else:
+            ck = 'other'
+        buckets.setdefault(ck, []).append({**rec, '_adj_side': sm})
+
+    groups: list[dict] = []
+    for ck in sorted(buckets, key=lambda k: circuit_order.get(k, 9)):
+        els = sorted(buckets[ck], key=lambda r: (-r['_adj_side'], r['element']))
+        tot = sum(r['_adj_side'] for r in els)
+        lead = els[0]['element']
+        groups.append({
+            'key': ck,
+            'lead': lead,
+            'title': f'{lead} ({hub})',
+            'mass': tot,
+            'elements': els,
+        })
+    return groups
+
+
+def _compact_upstream_name(raw: str) -> str:
+    """Trim repetitive technology/prefix words on narrow upstream bars."""
+    txt = str(raw or '').strip()
+    if not txt:
+        return txt
+    # Strip ` · Manual` / ` · EAF` only if long, and tighten verbose prefixes.
+    if ' · ' in txt and len(txt) > 26:
+        txt = txt.split(' · ', 1)[0].strip()
+    txt = txt.replace('Shredding & sorting: ', 'Shredding: ')
+    txt = txt.replace('Electronics & circuit board treatment', 'Electronics & circuit boards')
+    txt = txt.replace('Aluminium remelting & refining', 'Aluminium remelting')
+    txt = txt.replace('Copper smelting & refining', 'Copper smelting')
+    return txt
+
+
+def _render_element_quality(
+    *,
+    base: Sankey,
+    up_nodes: dict[str, float],
+    up_links: list[tuple[str, str, float]],
+    up_col: dict[str, int],
+    up_names: dict[str, str],
+    up_roles: dict[str, str],
+    smelter_bars: dict[str, object],
+    non_smelter_sinks: list[str],
+    smelter_col: int,
+    unit: str,
+    eff_shared: str,
+    title: str,
+    subtitle: str,
+    theme: str,
+    min_element_share: float,
+    max_elements_per_stream: int,
+    show_flow_labels: bool,
+    case_folder: str | None,
+):
+    """
+    Dedicated publication renderer for `element_quality_sankey.png`:
+      - Compact left upstream columns (`Inflow -> Dismantling -> Components -> Mechanical`)
+        with thin dark hairline dividers and full-height saturated component x alloy bands.
+      - Wide right metallurgical stages (`Metallurgical recovery -> Final outputs -> Function -> Elements`):
+        - Expanding alloy-retaining streams (`>= 0.1%` non-base elements) flow straight
+          into `Function` (`Base metal`, `Functional alloying`, `Residual`, `Tramp / harmful`)
+          and fan via coloured curved ribbons directly to single-line `Elements` on the right.
+        - Pure refined streams (e.g. electrolytic Cu), individual violet side-stream circuits
+          (`Ag`, `Ni`, `Sn`, `Zn`), slags, off-gas/resin, mechanical losses, and external
+          recycling streams terminate cleanly in `Final outputs` with strictly 1–2 short lines.
+      - Clean aligned 2-block footer: left = `After the smelters: element function`,
+        right = `Before the smelters: component · alloy (entering mass)`.
+    """
+    from src.alloy_elements import QUALITY_CLASS_ORDER
+
+    bar_w = 3.2
+    divider_col = '#2c2c2c'
+    left = 30.0
+    col_stream = smelter_col + 1
+    col_qc = smelter_col + 2
+    col_elem = smelter_col + 3
+
+    # Asymmetric column x-positions: compact left, generous right corridors.
+    x_smelter = min(530.0, left + max(1, smelter_col) * 126.0)
+    col_x: dict[int, float] = {}
+    if smelter_col > 0:
+        step_up = (x_smelter - left) / smelter_col
+        for c in range(smelter_col + 1):
+            col_x[c] = left + c * step_up
+    else:
+        col_x[0] = left
+    col_x[col_stream] = x_smelter + 225.0
+    col_x[col_qc] = col_x[col_stream] + 275.0
+    col_x[col_elem] = col_x[col_qc] + 220.0
+    width = max(1480, int(np.ceil(col_x[col_elem] + 235.0)))
+
+    # Wrap subtitle cleanly to canvas width.
+    wrap_chars = max(SUBTITLE_WRAP, int((width - 2 * left) / 5.9))
+    sub_lines = textwrap.wrap(subtitle, wrap_chars) or ['']
+    subtitle_bottom = 44.0 + 16.0 * len(sub_lines)
+    header_y = subtitle_bottom + 18.0
+    top = header_y + 26.0
+
+    # Order upstream columns cleanly (largest smelters first in `smelter_col` -> zero crossing!).
+    ordered_smelters = sorted(smelter_bars.items(), key=lambda kv: -up_nodes[kv[0]])
+    other_smelter_col = [
+        n for n, c in up_col.items() if c == smelter_col and n not in smelter_bars
+    ]
+    up_columns: dict[int, list[str]] = {}
+    for n, c in up_col.items():
+        if c <= smelter_col:
+            up_columns.setdefault(c, []).append(n)
+    up_order: dict[str, int] = {}
+    for c in sorted(up_columns):
+        if c == smelter_col:
+            rank = {p: i for i, (p, _) in enumerate(ordered_smelters)}
+            up_columns[c].sort(key=lambda n: (rank.get(n, 999), -up_nodes[n]))
+        elif c == 0:
+            up_columns[c].sort(key=lambda n: -up_nodes[n])
+        else:
+            def _bary(node: str) -> float:
+                feeds = [up_order[s] for s, t, _ in up_links if t == node and s in up_order]
+                return sum(feeds) / len(feeds) if feeds else 0.0
+            up_columns[c].sort(key=lambda n: (_bary(n), -up_nodes[n]))
+        for pos, n in enumerate(up_columns[c]):
+            up_order[n] = pos
+
+    # Mass scale: total inflow spans ~490 pt so major metal ribbons look bold and dense.
+    total_in = max((sum(up_nodes[n] for n in up_columns.get(0, [])), 1e-12))
+    scale = 490.0 / total_in
+
+    # Position upstream bars tightly (`gap = 12..20 pt`).
+    box: dict[str, tuple[float, float, float]] = {}
+    cursor: dict[str, dict[str, float]] = {}
+    for c in sorted(up_columns):
+        y = top
+        gap_c = 18.0 if c == smelter_col else 12.0
+        for pos, n in enumerate(up_columns[c]):
+            sz = max(up_nodes[n] * scale, 2.0)
+            box[n] = (col_x[c], y, sz)
+            cursor[n] = {'out': y, 'in': y}
+            y += sz + gap_c
+
+    # Build post-smelter structures (Col 5 `Final outputs`, Col 6 `Function`, Col 7 `Elements`).
+    col5_entries: list[dict] = []       # ordered top-to-bottom in `Final outputs`
+    expanding_blocks: list[dict] = []   # streams expanding into Col 6 `Function` -> Col 7 `Elements`
+    present_q_classes: set[str] = set()
+    post_links: list[tuple[str, str, float, str]] = []  # (src, dst, mass, colour)
+
+    for pbar, st in ordered_smelters:
+        csys = st.carrier_system
+        hub = st.hub_element
+        adj = (up_nodes[pbar] / st.total_in) if st.total_in > 1e-12 else 1.0
+        main_m = st.total_main * adj
+        side_m = st.total_side * adj
+        loss_m = st.total_loss * adj
+
+        if main_m > 1e-12:
+            # Data-driven expansion rule: expand into `Function -> Elements` whenever
+            # non-base elements represent >= 0.1% of the recovered stream (alloy-retaining
+            # metals like Al and Steel), while pure refined cathodes (e.g. 100% Cu)
+            # terminate cleanly in `Final outputs` alongside their side-stream circuits.
+            non_base_share = sum(
+                r['main_share'] for r in st.elements if r['quality_class'] != 'base_metal'
+            )
+            expands = non_base_share >= 1e-3
+
+            mid_node = f'EQ_MAIN::{csys}'
+            stream_lbl = {
+                'Al': 'Aluminium stream', 'Fe': 'Steel stream', 'Cu': 'Copper stream',
+            }.get(hub, f'{hub} stream')
+            m_txt = _format_mass_sig3(main_m, unit, eff_shared)
+
+            if expands:
+                present_q_classes.add('base_metal')
+                col5_entries.append({
+                    'id': mid_node, 'mass': main_m, 'colour': QUALITY_COLOURS['base_metal'],
+                    'kind': 'expanding', 'lines': [f'{stream_lbl} · {m_txt}'],
+                    'smelter': pbar,
+                })
+                post_links.append((pbar, mid_node, main_m, QUALITY_COLOURS['base_metal']))
+
+                # Partition elements into Function classes (`>= min_element_share`), folding tiny trace.
+                by_qc: dict[str, list[dict]] = {}
+                for rec in st.elements:
+                    if rec['main_mass'] * adj > 1e-12:
+                        by_qc.setdefault(rec['quality_class'], []).append(rec)
+                qc_order = sorted(by_qc, key=lambda k: QUALITY_CLASS_ORDER.get(k, 9))
+                shown_qcs: list[str] = []
+                folded_m = 0.0
+                for qc in qc_order:
+                    qm = sum(r['main_mass'] for r in by_qc[qc]) * adj
+                    if (qm / main_m) >= min_element_share or qc == 'base_metal':
+                        shown_qcs.append(qc)
+                    else:
+                        folded_m += qm
+                if not shown_qcs and qc_order:
+                    shown_qcs = [qc_order[0]]
+                    folded_m = 0.0
+
+                qc_items: list[dict] = []
+                for qc in shown_qcs:
+                    els_here = sorted(by_qc[qc], key=lambda r: (-r['main_mass'], r['element']))
+                    qc_raw = sum(r['main_mass'] for r in els_here) * adj
+                    qc_mass = qc_raw + (folded_m if qc == shown_qcs[0] else 0.0)
+                    qc_share = qc_raw / main_m if main_m > 1e-12 else 0.0
+                    if qc_mass <= 1e-12:
+                        continue
+                    present_q_classes.add(qc)
+                    qc_node = f'EQ_QC::{csys}::{qc}'
+                    qc_col = QUALITY_COLOURS.get(qc, COMPONENT_BAR)
+                    qc_title = {
+                        'base_metal': 'Base metal',
+                        'functional_alloying': 'Functional alloying',
+                        'residual': 'Residual',
+                        'tramp': 'Tramp / harmful',
+                    }.get(qc, QUALITY_LABELS.get(qc, qc))
+
+                    kept = [r for r in els_here if r['main_share'] >= min_element_share][:max_elements_per_stream]
+                    if not kept and els_here:
+                        kept = [els_here[0]]
+                    kept_m = sum(r['main_mass'] for r in kept) * adj
+                    rem_m = max(0.0, qc_mass - kept_m)
+                    emit_trace = (rem_m / main_m) >= min_element_share
+
+                    el_rows: list[dict] = []
+                    for idx_k, r in enumerate(kept):
+                        em = r['main_mass'] * adj + (rem_m if (idx_k == 0 and not emit_trace) else 0.0)
+                        sym = f'{r["element"]}*' if r['tramp_risk'] == 'high' else r['element']
+                        el_m_txt = _format_mass_sig3(r['main_mass'] * adj, unit, eff_shared)
+                        el_p_txt = _format_pct(r['main_share'])
+                        el_rows.append({
+                            'id': f'EQ_EL::{csys}::{qc}::{r["element"]}',
+                            'mass': em, 'colour': qc_col,
+                            'label': f'{sym}  {el_m_txt} ({el_p_txt})',
+                            'is_base': (qc == 'base_metal'),
+                        })
+                    if emit_trace:
+                        el_rows.append({
+                            'id': f'EQ_EL::{csys}::{qc}::trace',
+                            'mass': rem_m, 'colour': qc_col,
+                            'label': f'Other ({hub})  {_format_mass_sig3(rem_m, unit, eff_shared)} ({_format_pct(rem_m / main_m)})',
+                            'is_base': False,
+                        })
+
+                    qc_items.append({
+                        'id': qc_node, 'qc': qc, 'mass': qc_mass, 'colour': qc_col,
+                        'lines': [qc_title, f'{_format_mass_sig3(qc_mass, unit, eff_shared)} ({_format_pct(qc_share)})'],
+                        'elements': el_rows,
+                    })
+                    post_links.append((mid_node, qc_node, qc_mass, qc_col))
+
+                expanding_blocks.append({
+                    'csys': csys, 'stream_id': mid_node, 'qc_items': qc_items,
+                })
+            else:
+                present_q_classes.add('base_metal')
+                # Pure cathode stream terminates cleanly in `Final outputs` (2 short lines).
+                sub_purity = f'{hub} 100%'
+                tramps = [
+                    r for r in st.elements
+                    if r['quality_class'] != 'base_metal' and r['main_share'] >= 1e-5
+                ]
+                if tramps:
+                    max_t = max(r['main_share'] for r in tramps)
+                    sub_purity = f'{hub} 100% (tramp <0.01%)' if max_t < 1e-4 else f'{hub} 100%'
+                col5_entries.append({
+                    'id': mid_node, 'mass': main_m, 'colour': QUALITY_COLOURS['base_metal'],
+                    'kind': 'terminal', 'lines': [f'{stream_lbl} · {m_txt}', sub_purity],
+                    'smelter': pbar,
+                })
+                post_links.append((pbar, mid_node, main_m, QUALITY_COLOURS['base_metal']))
+
+        # 2. Individual metallurgical side-stream circuits (e.g. Ag, Ni, Sn, Zn from Cu smelter).
+        if side_m > 1e-12:
+            present_q_classes.add('side_stream')
+            for grp in _group_side_streams(st, adj):
+                sg_id = f'EQ_SIDE::{csys}::{grp["key"]}'
+                gm = grp['mass']
+                gm_txt = _format_mass_sig3(gm, unit, eff_shared)
+                sig_els = [r for r in grp['elements'] if r['_adj_side'] >= 0.01 * gm][:3]
+                if len(sig_els) >= 2:
+                    det = ', '.join(
+                        f'{r["element"]} {_format_mass_sig3(r["_adj_side"], unit, eff_shared)}'
+                        for r in sig_els
+                    )
+                    s_lines = [f'{grp["title"]} · {gm_txt}', det]
+                else:
+                    s_lines = [f'{grp["title"]} · {gm_txt}']
+                col5_entries.append({
+                    'id': sg_id, 'mass': gm, 'colour': QUALITY_COLOURS['side_stream'],
+                    'kind': 'terminal', 'lines': s_lines, 'smelter': pbar,
+                })
+                post_links.append((pbar, sg_id, gm, QUALITY_COLOURS['side_stream']))
+
+        # 3. Smelter slag / dross (+ separate Off-gas & resin when organic fraction >= 5%).
+        if loss_m > 1e-12:
+            present_q_classes.add('loss')
+            rest_loss_m = st.rest_loss_mass * adj
+            elem_loss_m = max(0.0, loss_m - rest_loss_m)
+            split_offgas = (rest_loss_m >= 0.05 * loss_m) and (elem_loss_m > 1e-12)
+            mineral_m = elem_loss_m if split_offgas else loss_m
+
+            loss_title = 'Dross (Al)' if hub == 'Al' else (
+                'Slag (Steel)' if hub == 'Fe' else f'Slag ({hub})'
+            )
+            el_loss_denom = (st.total_loss - st.rest_loss_mass) if split_offgas else st.total_loss
+            l_items = [
+                (e['element'], e['loss_mass'] / el_loss_denom)
+                for e in st.elements
+                if el_loss_denom > 1e-12 and (e['loss_mass'] / el_loss_denom) >= 0.02
+            ]
+            if not split_offgas and st.rest_loss_mass / st.total_loss >= 0.05:
+                l_items.append(('Resin', st.rest_loss_mass / st.total_loss))
+            l_items.sort(key=lambda kv: -kv[1])
+            l_lines = [f'{loss_title} · {_format_mass_sig3(mineral_m, unit, eff_shared)}']
+            if l_items:
+                l_lines.append(', '.join(f'{nm} {_format_pct(sh)}' for nm, sh in l_items[:3]))
+            l_id = f'EQ_LOSS::{csys}'
+            col5_entries.append({
+                'id': l_id, 'mass': mineral_m, 'colour': QUALITY_COLOURS['loss'],
+                'kind': 'terminal', 'lines': l_lines, 'smelter': pbar,
+            })
+            post_links.append((pbar, l_id, mineral_m, QUALITY_COLOURS['loss']))
+
+            if split_offgas:
+                og_id = f'EQ_OFFGAS::{csys}'
+                col5_entries.append({
+                    'id': og_id, 'mass': rest_loss_m, 'colour': QUALITY_COLOURS['loss'],
+                    'kind': 'terminal',
+                    'lines': [
+                        f'Off-gas ({hub}) · {_format_mass_sig3(rest_loss_m, unit, eff_shared)}',
+                        'Organic resin & glass 100%',
+                    ],
+                    'smelter': pbar,
+                })
+                post_links.append((pbar, og_id, rest_loss_m, QUALITY_COLOURS['loss']))
+
+    # 4. Non-smelter exits (sorting losses, external magnet/refrigerant recycling) -> 1 crisp line each!
+    for b in sorted(non_smelter_sinks, key=lambda n: -up_nodes[n]):
+        role_b = up_roles.get(b, 'loss')
+        if role_b == 'loss':
+            present_q_classes.add('loss')
+        nm_b = up_names.get(b, b)
+        # Compact 1-line loss / external labels matching the reference.
+        if nm_b.lower().startswith('loss at '):
+            short_b = nm_b[8:].strip()
+            if 'shredding' in short_b.lower():
+                nm_b = 'Loss (Shredding)'
+            elif 'electronics' in short_b.lower():
+                nm_b = 'Loss (Electronics)'
+            else:
+                nm_b = f'Loss ({short_b})'
+        m_b = _format_mass_sig3(up_nodes[b], unit, eff_shared)
+        c_b = QUALITY_COLOURS['loss'] if role_b == 'loss' else (
+            HANDOFF_BAR if role_b == 'handoff' else QUALITY_COLOURS['base_metal']
+        )
+        col5_entries.append({
+            'id': b, 'mass': up_nodes[b], 'colour': c_b, 'kind': 'terminal',
+            'lines': [f'{nm_b} · {m_b}'], 'smelter': None, 'is_handoff': (role_b == 'handoff'),
+        })
+
+    # --- Layout Col 5 (`Final outputs`) cleanly ---
+    # Position bars compactly so each bar sits close to its 1-2 line label.
+    y5 = top
+    col5_lbl_pos: dict[str, tuple[float, float, float]] = {}  # id -> (lbl_y, h_est, mid_y)
+    prev_lbl_bot = top - 20.0
+    for idx5, ent in enumerate(col5_entries):
+        eid = ent['id']
+        sz = max(ent['mass'] * scale, 2.0)
+        n_ln = len(ent['lines'])
+        h_est = n_ln * 12.2 + 3.5
+        if idx5 > 0:
+            prev_ent = col5_entries[idx5 - 1]
+            if ent['kind'] == 'expanding':
+                # Leave room for preceding terminal bar's label (e.g. Dross above Steel stream).
+                y5 = max(y5 + 10.0, prev_lbl_bot + 10.0)
+            elif prev_ent['kind'] == 'expanding':
+                y5 += 8.0
+            else:
+                y5 = max(y5 + 9.0, prev_lbl_bot + 7.5 - sz / 2.0)
+        box[eid] = (col_x[col_stream], y5, sz)
+        cursor[eid] = {'out': y5, 'in': y5}
+        if ent['kind'] == 'expanding':
+            lbl_y = y5 + 4.0 + h_est / 2.0
+            prev_lbl_bot = y5 + sz
+        else:
+            mid_y = y5 + sz / 2.0
+            lbl_y = max(mid_y, prev_lbl_bot + 6.5 + h_est / 2.0)
+            prev_lbl_bot = lbl_y + h_est / 2.0
+        col5_lbl_pos[eid] = (lbl_y, h_est, y5 + sz / 2.0)
+        y5 += sz
+
+    # --- Layout Col 6 (`Function`) and Col 7 (`Elements`) cleanly ---
+    # Align each expanding stream's Base metal horizontally with its Col 5 stream when room,
+    # otherwise gently below the previous stream's last element (matching the reference!).
+    qc_box: dict[str, tuple[float, float, float]] = {}
+    qc_lbl_pos: dict[str, tuple[float, float]] = {}   # id -> (lbl_y, h_est)
+    elem_targets: list[dict] = []                     # curves + labels for Col 7
+    y_elem_cursor = top
+    y_qc_cursor = top
+
+    for blk_i, blk in enumerate(expanding_blocks):
+        st_y = box[blk['stream_id']][1]
+        y_blk_start = top if blk_i == 0 else max(st_y, y_elem_cursor + 22.0, y_qc_cursor + 24.0)
+
+        yq = y_blk_start
+        prev_q_lbl_bot = y_blk_start - 20.0
+        non_base_els: list[tuple[dict, dict]] = []  # (qc_item, el_row)
+
+        for qi, qit in enumerate(blk['qc_items']):
+            qid = qit['id']
+            qsz = max(qit['mass'] * scale, 2.5)
+            qh_lbl = len(qit['lines']) * 12.2 + 3.5
+            if qi > 0:
+                yq = max(yq + 18.0, prev_q_lbl_bot + 10.0)
+            qc_box[qid] = (col_x[col_qc], yq, qsz)
+            box[qid] = qc_box[qid]
+            cursor[qid] = {'out': yq, 'in': yq}
+
+            if qit['qc'] == 'base_metal':
+                # Base metal label sits inside top-left of its tall green block.
+                ql_y = yq + 4.0 + qh_lbl / 2.0
+                prev_q_lbl_bot = yq + qsz
+                # Base metal element flows straight across to Col 7!
+                base_el = qit['elements'][0]
+                elem_targets.append({
+                    'qc_id': qid, 'el': base_el, 'is_base': True,
+                    'y0': yq, 'y1': yq + qsz, 'lbl_y': yq + 9.0,
+                })
+                y_elem_cursor = max(y_elem_cursor, yq + qsz)
+            else:
+                ql_y = max(yq + qsz / 2.0, prev_q_lbl_bot + 7.0 + qh_lbl / 2.0)
+                prev_q_lbl_bot = ql_y + qh_lbl / 2.0
+                for er in qit['elements']:
+                    non_base_els.append((qit, er))
+            qc_lbl_pos[qid] = (ql_y, qh_lbl)
+            yq += qsz
+
+        y_qc_cursor = max(yq, prev_q_lbl_bot)
+
+        # Space all non-base elements evenly downward along Col 7 (`step = 21.0 pt` -> >= 9 pt gap!).
+        ye = y_elem_cursor + 15.0
+        for qit, er in non_base_els:
+            ethick = max(er['mass'] * scale, 1.5)
+            elem_targets.append({
+                'qc_id': qit['id'], 'el': er, 'is_base': False,
+                'y0': ye - ethick / 2.0, 'y1': ye + ethick / 2.0, 'lbl_y': ye,
+            })
+            ye += 21.0
+        y_elem_cursor = max(y_elem_cursor, ye - 6.0)
+
+    plot_bottom = max(
+        max((y + sz for _, y, sz in box.values()), default=top + 400.0),
+        prev_lbl_bot + 10.0,
+        y_qc_cursor + 10.0,
+        y_elem_cursor + 12.0,
+    )
+
+    # --- Build Aligned 2-Block Footer (`After the smelters` left | `Before the smelters` right) ---
+    footer_fn_labels = {
+        'base_metal': 'Base metal (target product)',
+        'functional_alloying': 'Functional alloying element',
+        'residual': 'Residual (tolerated)',
+        'tramp': 'Tramp / harmful',
+        'side_stream': 'Recovered in a side stream',
+        'loss': 'Lost (slag, dross, off-gas)',
+    }
+    fn_order = ('base_metal', 'functional_alloying', 'residual', 'tramp', 'side_stream', 'loss')
+    left_swatches = [
+        (footer_fn_labels[k], QUALITY_COLOURS[k], 0.92)
+        for k in fn_order if k in present_q_classes
+    ]
+
+    # Collect entering component · alloy items for right footer (when component x alloy banded).
+    right_swatches: list[tuple[str, str, float]] = []
+    if base.segments and base.band_colours:
+        # Entering mass per band key from column-0 links.
+        col0_set = set(up_columns.get(0, []))
+        band_mass: dict[str, float] = {}
+        for (s, t), segs in base.segments.items():
+            if s in col0_set:
+                for bk, bv in segs.items():
+                    band_mass[bk] = band_mass.get(bk, 0.0) + bv
+        for bk in (base.band_order or list(base.band_colours)):
+            bm = band_mass.get(bk, 0.0)
+            if bm <= 1e-12:
+                continue
+            if KEY_JOIN in bk:
+                c_raw, m_raw = bk.split(KEY_JOIN, 1)
+                c_full = component_name(c_raw)
+                c_disp = c_full.split(' & ', 1)[0].split(',', 1)[0].strip() if len(c_full) > 16 else c_full
+                m_disp = material_name(m_raw)
+                entry_lbl = f'{c_disp} · {m_disp}  {_format_mass_sig3(bm, unit, eff_shared)}'
+            else:
+                entry_lbl = f'{material_name(bk)}  {_format_mass_sig3(bm, unit, eff_shared)}'
+            right_swatches.append((
+                entry_lbl,
+                base.band_colours[bk],
+                (base.band_alphas or {}).get(bk, 0.85),
+            ))
+
+    row_h = 19.0
+    if right_swatches:
+        n_rows_r = len(left_swatches) if (left_swatches and len(right_swatches) <= 4 * len(left_swatches)) else (
+            (len(right_swatches) + 3) // 4
+        )
+        n_rows_r = max(1, n_rows_r)
+        base_q, extra_q = divmod(len(right_swatches), n_rows_r)
+        n_right_cols = max(3, base_q + (1 if extra_q else 0))
+    else:
+        n_rows_r = 0
+        base_q, extra_q, n_right_cols = 0, 0, 0
+    n_footer_rows = max(len(left_swatches), n_rows_r)
+    footer_top = plot_bottom + 24.0
+    footer_rows_y0 = footer_top + 18.0
+    height = int(np.ceil(footer_rows_y0 + n_footer_rows * row_h + 24.0))
+
+    # --- Render Canvas ---
+    figure, axes, colours = canvas(width, height, theme)
+    label(axes, left, 22, title, 14.5, colours['title'], 'normal')
+    axes.text(
+        left, 44, '\n'.join(sub_lines), fontsize=9.8, color=colours['sub'],
+        fontweight='normal', ha='left', va='top', linespacing=1.28, parse_math=False,
+    )
+
+    def _draw_stroke(pts: list[tuple[float, float]], stroke_col: str, lw: float, zorder: int = 3) -> None:
+        codes = [Path.MOVETO] + [Path.LINETO] * (len(pts) - 1)
+        axes.add_patch(PathPatch(
+            Path(pts, codes), fill=False, edgecolor=stroke_col,
+            linewidth=lw, capstyle='round', joinstyle='round', zorder=zorder,
+        ))
+
+    def _rect_path(rx: float, ry: float, rw: float, rh: float) -> Path:
+        return Path(
+            [(rx, ry), (rx + rw, ry), (rx + rw, ry + rh), (rx, ry + rh), (rx, ry)],
+            [Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO, Path.CLOSEPOLY],
+        )
+
+    def _draw_ribbon(x0: float, x1: float, y0a: float, y1a: float, y0b: float, y1b: float,
+                     fc: str, alpha: float = 0.88, ec: str = 'none', lw: float = 0.0, zorder: int = 2) -> None:
+        axes.add_patch(PathPatch(
+            _ribbon_path(x0, x1, y0a, y1a, y0b, y1b),
+            facecolor=fc, edgecolor=ec, linewidth=lw, alpha=alpha, zorder=zorder,
+        ))
+
+    # Top stage headers + subtle grey underlines (matching the reference).
+    stage_hdrs: dict[int, str] = {
+        smelter_col: 'Metallurgical recovery',
+        col_stream: 'Final outputs',
+        col_qc: 'Function',
+        col_elem: 'Elements',
+    }
+    if smelter_col - 1 >= 1:
+        stage_hdrs[smelter_col - 1] = 'Mechanical & pre-treatment'
+    if smelter_col - 2 >= 1:
+        stage_hdrs[smelter_col - 2] = 'Components'
+    for c_idx, h_txt in stage_hdrs.items():
+        cx = col_x[c_idx]
+        if c_idx == col_elem:
+            hx = cx + 60.0
+            hw = 58.0
+        elif c_idx == col_stream:
+            hx = cx + 95.0
+            hw = 70.0
+        elif c_idx == col_qc:
+            hx = cx + 75.0
+            hw = 55.0
+        else:
+            nx = col_x.get(c_idx + 1, cx + 120.0)
+            hx = cx + 0.48 * (nx - cx)
+            hw = min(56.0, 0.42 * (nx - cx))
+        axes.text(
+            hx, header_y, h_txt, fontsize=9.5, color=colours['sub'],
+            fontweight='normal', ha='center', va='bottom', parse_math=False,
+        )
+        _draw_stroke([(hx - hw, header_y + 4.0), (hx + hw, header_y + 4.0)], colours['rule'], 0.8, zorder=2)
+
+    # --- Draw Upstream Ribbons (Cols 0 .. smelter_col, plus non-smelter exit links into Col 5) ---
+    sorted_up_links = sorted(
+        up_links,
+        key=lambda e: (box[e[0]][0], box[e[0]][1], box[e[1]][1]),
+    )
+    up_mids: list[tuple[str, str, float, float, float, float]] = []
+    for s, t, val in sorted_up_links:
+        x0 = box[s][0] + bar_w
+        x1 = box[t][0]
+        thick = max(val * scale, 1.0)
+        top0, top1 = cursor[s]['out'], cursor[t]['in']
+        cursor[s]['out'] += thick
+        cursor[t]['in'] += thick
+        up_mids.append((s, t, val, thick, 0.5 * (x0 + x1), 0.5 * (top0 + top1) + thick / 2.0))
+
+        parts = (base.segments or {}).get((s, t))
+        if parts and base.band_colours:
+            whole = sum(parts.values()) or 1.0
+            a0, a1 = top0, top1
+            for bk in (base.band_order or list(base.band_colours)):
+                sh = parts.get(bk, 0.0)
+                if sh <= 0.0:
+                    continue
+                p_th = thick * sh / whole
+                ba = min(0.95, (base.band_alphas or {}).get(bk, 0.85) + 0.08)
+                _draw_ribbon(
+                    x0, x1, a0, a1, a0 + p_th, a1 + p_th,
+                    base.band_colours[bk], alpha=ba, ec=colours['bg'], lw=0.4, zorder=2,
+                )
+                a0, a1 = a0 + p_th, a1 + p_th
+        else:
+            r_col = (base.ribbon_colours or {}).get(t) or (base.ribbon_colours or {}).get(s) or RIBBON_SAFE_PALETTE[0]
+            if t in non_smelter_sinks and up_roles.get(t) == 'loss':
+                r_col = QUALITY_COLOURS['loss']
+            _draw_ribbon(x0, x1, top0, top1, top0 + thick, top1 + thick, r_col, alpha=0.82, zorder=2)
+
+    # --- Draw Post-Smelter Ribbons (Col 4 -> Col 5 -> Col 6) ---
+    sorted_post_links = sorted(
+        post_links,
+        key=lambda e: (box[e[0]][0], box[e[0]][1], box[e[1]][1]),
+    )
+    for s, t, val, r_col in sorted_post_links:
+        x0 = box[s][0] + bar_w
+        x1 = box[t][0]
+        thick = max(val * scale, 1.2)
+        top0, top1 = cursor[s]['out'], cursor[t]['in']
+        cursor[s]['out'] += thick
+        cursor[t]['in'] += thick
+        _draw_ribbon(x0, x1, top0, top1, top0 + thick, top1 + thick, r_col, alpha=0.88, zorder=2)
+
+    # --- Draw Col 6 (`Function`) -> Col 7 (`Elements`) Ribbons ---
+    for et in elem_targets:
+        qid = et['qc_id']
+        er = et['el']
+        x0 = box[qid][0] + bar_w
+        x1 = col_x[col_elem]
+        if et['is_base']:
+            _draw_ribbon(x0, x1, et['y0'], et['y0'], et['y1'], et['y1'], er['colour'], alpha=0.88, zorder=2)
+        else:
+            q_sz = max(er['mass'] * scale, 1.3)
+            top0 = cursor[qid]['out']
+            cursor[qid]['out'] += q_sz
+            _draw_ribbon(x0, x1, top0, et['y0'], top0 + q_sz, et['y1'], er['colour'], alpha=0.92, zorder=2)
+
+    # --- Draw Crisp Thin Hairline Dividers (Cols 0..6, PathPatch — zero bulky bars!) ---
+    for n, (bx, by, bsz) in box.items():
+        if n in up_nodes and up_col.get(n, 0) <= smelter_col:
+            fc = divider_col
+        elif n in qc_box:
+            fc = divider_col if bsz >= 10.0 else QUALITY_COLOURS.get(n.split('::')[-1], divider_col)
+        else:
+            # Col 5 bars: dark divider for tall metal streams, semantic colour tick for thin exits.
+            ent_match = next((e for e in col5_entries if e['id'] == n), None)
+            if ent_match and ent_match.get('is_handoff'):
+                fc = HANDOFF_EDGE
+            elif ent_match and bsz < 10.0:
+                fc = ent_match['colour']
+            else:
+                fc = divider_col
+        axes.add_patch(PathPatch(
+            _rect_path(bx, by, bar_w, bsz),
+            facecolor=fc, edgecolor='none', zorder=4,
+        ))
+
+    # --- Place All Text Labels with Strict 2D Anti-Overlap Tracking ---
+    occupied: list[tuple[float, float, float, float]] = []
+    bar_text_targets: list[tuple] = []
+    pill_kw = dict(facecolor=colours['bg'], edgecolor='none', alpha=0.92, pad=1.6)
+
+    # 1. Upstream labels (Cols 0..smelter_col): compact white pill inside top-left of tall bars,
+    #    or cleanly below thin bars (`< 34 pt`, e.g. Refrigerants).
+    for c in sorted(up_columns):
+        nx = col_x.get(c + 1, col_x[c] + 125.0)
+        span_c = nx - col_x[c]
+        wrap_w = max(14, min(20, int((span_c - 18.0) / 5.4)))
+        prev_bot_c = top - 20.0
+        for n in up_columns[c]:
+            bx, by, bsz = box[n]
+            short_nm = _compact_upstream_name(up_names.get(n, n))
+            m_txt = _format_mass_sig3(up_nodes[n], unit, eff_shared)
+            if bsz < 30.0:
+                txt = f'{short_nm} · {m_txt}'
+                tx = bx + bar_w + 4.0
+                ty = max(by + bsz + 5.0, prev_bot_c + 6.0)
+                n_ln = 1
+                max_ch = len(txt)
+            else:
+                w_nm = '\n'.join(textwrap.wrap(short_nm, wrap_w)) or short_nm
+                txt = f'{w_nm}\n{m_txt}'
+                tx = bx + bar_w + 5.0
+                ty = max(by + 4.0, prev_bot_c + 6.0)
+                n_ln = txt.count('\n') + 1
+                max_ch = max(len(ln) for ln in txt.split('\n'))
+            h_est = n_ln * 11.8 + 4.0
+            w_est = max_ch * 5.4 + 6.0
+            rect = (tx - 2.0, ty - 1.0, tx + w_est, ty + h_est)
+            occupied.append(rect)
+            prev_bot_c = ty + h_est
+            axes.text(
+                tx, ty, txt, fontsize=9.0, color=colours['node'],
+                fontweight='normal', ha='left', va='top', linespacing=1.18,
+                parse_math=False, zorder=6, bbox=pill_kw,
+            )
+
+    # 2. Col 5 (`Final outputs`) labels — strictly 1-2 short lines, zero orphan wraps!
+    for ent in col5_entries:
+        eid = ent['id']
+        bx, by, bsz = box[eid]
+        lbl_y, h_est, mid_y = col5_lbl_pos[eid]
+        txt = '\n'.join(ent['lines'])
+        max_ch = max(len(ln) for ln in ent['lines'])
+        w_est = max_ch * 5.4 + 6.0
+        tx = bx + bar_w + 7.0
+        if ent['kind'] == 'expanding':
+            ty = by + 4.0
+            occupied.append((tx - 2.0, ty - 1.0, tx + w_est, ty + h_est))
+            axes.text(
+                tx, ty, txt, fontsize=9.0, color=colours['node'],
+                fontweight='normal', ha='left', va='top', linespacing=1.18,
+                parse_math=False, zorder=6, bbox=pill_kw,
+            )
+        else:
+            if abs(lbl_y - mid_y) > 3.0:
+                _draw_stroke(
+                    [(bx + bar_w + 1.0, mid_y), (bx + bar_w + 4.0, mid_y), (tx - 2.0, lbl_y)],
+                    '#808080', 0.7, zorder=5,
+                )
+            occupied.append((tx - 2.0, lbl_y - h_est / 2.0, tx + w_est, lbl_y + h_est / 2.0))
+            axes.text(
+                tx, lbl_y, txt, fontsize=9.0, color=colours['node'],
+                fontweight='normal', ha='left', va='center', linespacing=1.18,
+                parse_math=False, zorder=6, bbox=pill_kw,
+            )
+
+    # 3. Col 6 (`Function`) labels — strictly 2 short lines!
+    for blk in expanding_blocks:
+        for qit in blk['qc_items']:
+            qid = qit['id']
+            bx, by, bsz = qc_box[qid]
+            lbl_y, h_est = qc_lbl_pos[qid]
+            txt = '\n'.join(qit['lines'])
+            tx = bx + bar_w + 6.0
+            max_ch = max(len(ln) for ln in qit['lines'])
+            w_est = max_ch * 5.4 + 6.0
+            if qit['qc'] == 'base_metal':
+                ty = by + 4.0
+                occupied.append((tx - 2.0, ty - 1.0, tx + w_est, ty + h_est))
+                axes.text(
+                    tx, ty, txt, fontsize=9.0, color=colours['node'],
+                    fontweight='normal', ha='left', va='top', linespacing=1.18,
+                    parse_math=False, zorder=6, bbox=pill_kw,
+                )
+            else:
+                occupied.append((tx - 2.0, lbl_y - h_est / 2.0, tx + w_est, lbl_y + h_est / 2.0))
+                axes.text(
+                    tx, lbl_y, txt, fontsize=9.0, color=colours['node'],
+                    fontweight='normal', ha='left', va='center', linespacing=1.18,
+                    parse_math=False, zorder=6, bbox=pill_kw,
+                )
+
+    # 4. Col 7 (`Elements`) — crisp single-line labels on pure white background!
+    for et in elem_targets:
+        er = et['el']
+        tx = col_x[col_elem] + 8.0
+        ty = et['lbl_y']
+        t_el = axes.text(
+            tx, ty, er['label'], fontsize=9.2, color=colours['node'],
+            fontweight='normal', ha='left', va='center', parse_math=False, zorder=6,
+        )
+        bar_text_targets.append((t_el, ty))
+
+    # Optional collision-checked mid-ribbon flow labels on wide smelter inputs only.
+    if show_flow_labels and base.link_labels:
+        best_mid: dict[tuple[str, str], tuple[str, str, float, float, float, float]] = {}
+        for item in up_mids:
+            s, t, val, thick, mx, my = item
+            lbl = base.link_labels.get((s, t), '').strip()
+            if not lbl or t not in smelter_bars:
+                continue
+            k = (t, lbl.lower())
+            if k not in best_mid or val > best_mid[k][2]:
+                best_mid[k] = item
+        for s, t, val, thick, mx, my in sorted(best_mid.values(), key=lambda it: -it[2]):
+            if thick < 18.0:
+                continue
+            lbl = base.link_labels[(s, t)].strip()
+            lw = len(lbl) * 5.6 + 16.0
+            lh = 18.0
+            cand = (mx - lw / 2.0, my - lh / 2.0, mx + lw / 2.0, my + lh / 2.0)
+            if any(_boxes_overlap(cand, occ) for occ in occupied):
+                continue
+            occupied.append(cand)
+            axes.text(
+                mx, my, lbl, fontsize=9.0, color=colours['node'],
+                fontweight='normal', ha='center', va='center',
+                parse_math=False, zorder=7, bbox=pill_kw,
+            )
+
+    # --- Aligned 2-Block Footer (`After the smelters` left | `Before the smelters` right) ---
+    _draw_stroke([(left, plot_bottom + 10.0), (width - left, plot_bottom + 10.0)], colours['rule'], 0.8, zorder=2)
+
+    axes.text(
+        left, footer_top, 'After the smelters: element function',
+        fontsize=9.2, color=colours['sub'], fontweight='normal',
+        ha='left', va='center', parse_math=False,
+    )
+    for r_idx, (lbl_txt, fhex, falpha) in enumerate(left_swatches):
+        ly = footer_rows_y0 + r_idx * row_h
+        axes.add_patch(Rectangle(
+            (left, ly), 12.0, 9.0, facecolor=fhex, edgecolor='none', alpha=falpha,
+        ))
+        t_sw = axes.text(
+            left + 20.0, ly + 4.5, lbl_txt, fontsize=9.2, color=colours['node'],
+            ha='left', va='center', parse_math=False,
+        )
+        bar_text_targets.append((t_sw, ly + 4.5))
+
+    if right_swatches:
+        rx0 = 320.0
+        r_cell = (width - left - rx0) / n_right_cols
+        axes.text(
+            rx0, footer_top, 'Before the smelters: component · alloy (entering mass)',
+            fontsize=9.2, color=colours['sub'], fontweight='normal',
+            ha='left', va='center', parse_math=False,
+        )
+        # Distribute entries evenly across `n_rows_r` rows (row counts differ by <= 1)
+        # so total swatches per row across left + right blocks stay strictly balanced.
+        pos_r = 0
+        for r_off in range(n_rows_r):
+            cnt_here = base_q + (1 if r_off < extra_q else 0)
+            ly = footer_rows_y0 + r_off * row_h
+            for c_off in range(cnt_here):
+                lbl_txt, fhex, falpha = right_swatches[pos_r]
+                pos_r += 1
+                lx = rx0 + c_off * r_cell
+                axes.add_patch(Rectangle(
+                    (lx, ly), 12.0, 9.0, facecolor=fhex, edgecolor=colours['bg'],
+                    linewidth=0.35, alpha=falpha,
+                ))
+                t_rw = axes.text(
+                    lx + 20.0, ly + 4.5, lbl_txt, fontsize=9.2, color=colours['node'],
+                    ha='left', va='center', parse_math=False,
+                )
+                bar_text_targets.append((t_rw, ly + 4.5))
+
+    _align_cap_centers(figure, axes, bar_text_targets)
+    return figure
+
+
+def figure_element_quality_sankey(
+    case: str,
+    flows_or_run,
+    unit: str,
+    theme: str,
+    *,
+    shows: str = '',
+    of_many: int = 1,
+    roles: dict[str, str] | None = None,
+    processes: dict[str, str] | None = None,
+    params: Params | None = None,
+    case_folder: str | None = None,
+    tcs: pd.DataFrame | None = None,
+    year=None,
+    min_element_share: float = 1e-4,
+    max_elements_per_stream: int = 12,
+):
+    """
+    Extended Material-Flow & Element-Quality Sankey (Metal Wheel):
+      - Up to the smelters: compact columns with thin dark hairline dividers and
+        saturated component × alloy ribbons.
+      - After the smelters: `Final outputs` (recovered metal streams, individual
+        metallurgical side-stream circuits, slags, off-gas/resin, mechanical
+        losses, and external recycling) -> `Function` (`Base metal`, `Functional
+        alloying`, `Residual`, `Tramp / harmful`) -> `Elements` (3-significant-digit
+        mass and `%` for every element `>= 0.01%`).
+
+    Accepts deterministic `flows: dict[str, pd.DataFrame]` or a `MonteCarloRun`
+    object. Returns `None` when the case has no carrier-linked smelters.
+    """
+    from src.alloy_elements import partition_smelter_streams
+    from src.rest import flow_roles
+
+    is_mc = (not isinstance(flows_or_run, dict)) and hasattr(flows_or_run, 'values') and hasattr(flows_or_run, 'keys')
+    eff_folder = case_folder or (getattr(flows_or_run, 'case', '') if is_mc else '') or (
+        case if os.path.isdir(str(case)) else None
+    )
+    if not eff_folder or not os.path.isdir(eff_folder):
+        return None
+    eff_roles = roles if roles is not None else flow_roles(eff_folder)
+    eff_procs = processes if processes is not None else process_names(eff_folder)
+
+    if is_mc:
+        run = flows_or_run
+        eff_tcs = tcs if tcs is not None else getattr(run, 'tcs', None)
+        if eff_tcs is None:
+            return None
+        yr = year if year is not None else max(int(y) for y in run.keys['Year'].unique())
+        flow_ids = list(dict.fromkeys(list(eff_tcs['Input_FlowID']) + list(eff_tcs['Output_FlowID'])))
+        keys = run.keys
+        same_year = keys['Year'].astype(str).to_numpy() == str(yr)
+        depths = depth_of(keys)
+        flow_depths = {}
+        for f in flow_ids:
+            here = same_year & (keys['Stock/Flow ID'] == f).to_numpy()
+            if here.any():
+                flow_depths[f] = int(depths[here].min())
+        stage = component_stage(flow_depths, _components_setting(params))
+        split_up = processes_by_component(flow_ids, stage, _by_component_setting(params))
+        cut = ({stage} if stage else set()) | split_up
+        pieces = _monte_carlo_pieces(run, flow_ids, None, yr, cut)
+        base = assemble(pieces, eff_procs, eff_roles, split=False, stage=stage, by_component=split_up)
+        if base is None:
+            return None
+        _colour(base, 'none')
+        flow_res = _terminal_resources_from_run(run, yr, None)
+        solve_note = f'Monte Carlo expected flows ({run.values.shape[1]:,} runs, {yr})'
+    else:
+        flows = flows_or_run
+        eff_tcs = tcs
+        base = process_sankey(flows, None, 'component_material', eff_procs, eff_roles, params=params)
+        if base is None:
+            return None
+        flow_res = _terminal_resources_from_flows(flows, None)
+        solve_note = 'Single-value mode solve'
+
+    streams = partition_smelter_streams(flow_res, eff_folder, tcs=eff_tcs)
+    if not streams:
+        return None
+
+    # Identify smelter bars (`P<n>` or per-component `S<n>:<comp>`) present in `base`.
+    smelter_bars: dict[str, object] = {}
+    replaced_sinks: set[str] = set()
+    for csys, st in streams.items():
+        pbar = _bar(st.process_num) if st.process_num else ''
+        sinks_here = set(st.rec_flows) | set(st.loss_flows)
+        if pbar and pbar in base.nodes:
+            smelter_bars[pbar] = st
+            replaced_sinks.update(sinks_here)
+        else:
+            feeders = list(dict.fromkeys(
+                s for s, t, _ in base.links if t in sinks_here and s in base.nodes
+            ))
+            if len(feeders) == 1:
+                smelter_bars[feeders[0]] = st
+                replaced_sinks.update(sinks_here)
+    if not smelter_bars:
+        return None
+
+    up_nodes: dict[str, float] = {}
+    up_names: dict[str, str] = {}
+    up_roles: dict[str, str] = {}
+    up_links: list[tuple[str, str, float]] = []
+    for b, val in base.nodes.items():
+        if b in replaced_sinks:
+            continue
+        up_nodes[b] = val
+        up_names[b] = base.names.get(b, b)
+        if b in base.roles:
+            up_roles[b] = base.roles[b]
+    for s, t, v in base.links:
+        if s in smelter_bars and t in replaced_sinks:
+            continue
+        if s in up_nodes and t in up_nodes:
+            up_links.append((s, t, v))
+
+    up_col = assign_columns(list(up_nodes), up_links)
+    smelter_col = max(up_col[p] for p in smelter_bars)
+    base_sources = {s for s, _, _ in up_links}
+    non_smelter_sinks = [b for b in up_nodes if b not in base_sources and b not in smelter_bars]
+    for b in non_smelter_sinks:
+        up_col[b] = smelter_col + 1
+
+    eff_shared = _choose_shared_unit(list(up_nodes.values()), unit)
+    tmp_sk = Sankey(nodes=dict(up_nodes), links=list(up_links), names=dict(up_names), roles=dict(up_roles))
+    _enrich_terminal_bars(
+        tmp_sk, flow_res, eff_folder,
+        roles=eff_roles, element_only=False, unit=unit, shared_unit=eff_shared, tcs=eff_tcs,
+    )
+    for b in non_smelter_sinks:
+        up_names[b] = tmp_sk.names.get(b, up_names[b])
+
+    sec_u = _secondary_units_used(base, unit, eff_shared)
+    unit_txt = _unit_phrase(unit, eff_shared, sec_u)
+    case_disp = plain_label(case)
+    which = _which(shows, of_many)
+    before_phrase = (
+        'Before smelters: component and alloy bands; '
+        if base.segments else
+        'Before smelters: component and process flows; '
+    )
+    title = f'{case_disp} — material flows with element quality (Metal Wheel)'
+    subtitle = (
+        f'{which}{before_phrase}after smelters: element function and composition '
+        f'(3 significant digits, * = high tramp risk). {solve_note}; {unit_txt}.'
+    )
+    return _render_element_quality(
+        base=base,
+        up_nodes=up_nodes,
+        up_links=up_links,
+        up_col=up_col,
+        up_names=up_names,
+        up_roles=up_roles,
+        smelter_bars=smelter_bars,
+        non_smelter_sinks=non_smelter_sinks,
+        smelter_col=smelter_col,
+        unit=unit,
+        eff_shared=eff_shared,
+        title=title,
+        subtitle=subtitle,
+        theme=theme,
+        min_element_share=min_element_share,
+        max_elements_per_stream=max_elements_per_stream,
+        show_flow_labels=flow_labels_enabled(params),
+        case_folder=eff_folder,
     )
 
 
@@ -3488,6 +4784,19 @@ def draw(folder: str | None = None, params: Params | None = None,
             print(f'  wrote {path}')
             written.append(path)
         plt.close(figure)
+
+    if getattr(params.figures, 'metal_wheel', True):
+        fig_eq = figure_element_quality_sankey(
+            case, flows, unit, params.figures.theme,
+            shows=shows, of_many=of_many, roles=roles, processes=processes,
+            params=params, case_folder=folder,
+        )
+        if fig_eq is not None:
+            for path in write(fig_eq, target, 'element_quality_sankey', params.figures.enabled(),
+                              params.figures.dpi, essential=True):
+                print(f'  wrote {path}')
+                written.append(path)
+            plt.close(fig_eq)
 
     from src.figure_style import report_sweep
     report_sweep(root, 'flow diagrams', written)

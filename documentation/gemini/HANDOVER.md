@@ -1,6 +1,6 @@
 # Gemini Handover — `RAWCLICRecoveryModel`
 
-**Last updated:** 2026-12-17 17:04 CET  
+**Last updated:** 2026-12-17 18:05 CET  
 **Repository:** `MattRoess/RAWCLICRecoveryModel` (`main`, **PUBLIC** on GitHub)  
 **Decision locked by Matthias (`2026-12-12`):** **Option A — ONE unified, zero-hardcoding recovery model (`RAWCLICRecoveryModel`)** for all products, backed by ONE common database (`data/database/`) with UNEP (2013) Metal Wheel integration and a strictly local gitignored overlay (`data/raw/database_local/`) for unpublished datasets.
 
@@ -176,13 +176,26 @@
     - `../FigureTests` v0.12.0 (`font='Luciole'`): **0 faults** across all 5 audited Sankeys (deterministic `total`, deterministic `metal_wheel_sankey`, MC `total`, MC `metal_wheel_sankey`, and public `template` `total` — down from 45 baseline faults).
     - `99_check_all.py --code`: **10 of 10 suites passed (199/199 tests)**, including new assertions in `tests/test_recovery_db.py` (`17/17`).
 
+- **Post-Smelter Metal Wheel Element Partitioning & Extended `element_quality_sankey.png` (`2026-12-17`):**
+  - **Exact post-smelter element partitioner (`src/alloy_elements.py`):** Added `QUALITY_CLASS_ORDER`, `QUALITY_CLASS_LABELS`, `CarrierElementStream`, `_classify_element_quality()`, and `partition_smelter_streams()`. Expands Layer-3 alloy grades entering each carrier smelter via `alloy_compositions.csv × metal_wheel.csv` into exact post-smelter `main`, `side`, and `loss` elemental masses with `< 1e-12` relative mass closure (preventing slag-forming elements like `Si` in `Fe_steel` from appearing in recovered metal bars).
+  - **3-significant-digit formatters & cleaned-up `total.png` / `metal_wheel_sankey_*.png` (`src/plot_flows.py`):**
+    - Added `_sig3_num()`, `_format_mass_sig3()`, and `_format_pct()` (strictly 3 significant digits, zero scientific notation, shared-unit `>= 1.0` rule).
+    - Cleaned `_enrich_terminal_bars()` so `total.png` stays crisp (at most one concise single-line post-smelter element `%` summary per bar, eliminating multi-line text walls), and appended 3-significant-digit `%` of carrier wheel mass onto element bars in `figure_metal_wheel_sankey_elements()` (`metal_wheel_sankey_elements.png` and `metal_wheel_sankey_alloying.png`).
+  - **Dedicated 1-to-1 Element-Quality Sankey (`src/plot_flows.py`, `src/figure_style.py`, `src/plot_monte_carlo.py`):**
+    - Added `_group_side_streams()`, `_align_cap_centers()`, `_render_element_quality()`, and `figure_element_quality_sankey()` (wired into Stage `03` `deterministic/` and Stage `04` top-level `ESSENTIAL`, cleanly returning `None` on non-carrier cases such as `data/reference/template`).
+    - Compact left upstream columns with thin dark vertical dividers (`3.2 pt`) and saturated component × alloy ribbons; wide right metallurgical stages (`Final outputs → Function → Elements`) with strictly 1–2 short lines per output bar, data-driven expansion of alloy-retaining streams (`>= 0.1%` non-base elements) through `Function` (`Base metal`, `Functional alloying`, `Residual`, `Tramp / harmful`) directly to single-line right-edge `Elements` (`>= 0.01%`, 3-sig-digit mass & `%`), data-driven individual violet side-stream recovery circuits (`Ag`, `Ni`, `Sn`, `Zn`, etc. from `metal_wheel.csv`), separated mineral slag vs. organic off-gas/resin streams, and a balanced 2-block side-by-side footer (`After the smelters: element function` | `Before the smelters: component · alloy`).
+  - **Strictly local gitignored case update (not committed):** Updated the local gitignored simplified case workbook under `data/raw/` (backed up in `.history/`) so 100% of dismantled control boards route intact into copper smelting (0% sorting loss, validated with `02_check_inputs.py` at 0 errors and exact `[1, 1]` sum closure).
+  - **Verification (`2026-12-17`):**
+    - `../FigureTests` v0.12.0 (`font='Luciole'`): **0 faults across all 6 audited Sankeys** (deterministic `total`, deterministic `element_quality_sankey`, MC `total`, MC `element_quality_sankey`, MC `metal_wheel_sankey_elements`, MC `metal_wheel_sankey_alloying`), plus visual PNG inspection of every generated figure.
+    - Added `test_post_smelter_element_partition_and_quality_sankey()` in `tests/test_recovery_db.py` (`18/18`); `99_check_all.py --code`: **10 of 10 suites passed (`200/200` tests)**.
+
 ### Full Code Test Verification
-- `99_check_all.py --code`: **10 of 10 test suites passed (199/199 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (17/17), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8).
+- `99_check_all.py --code`: **10 of 10 test suites passed (200/200 tests, 0 failures)** — `test_generality` (40/40), `test_monte_carlo` (11/11), `test_recovery_db` (18/18), `test_regression` (48/48), `test_rest` (11/11), `test_sampling` (40/40), `test_stages` (6/6), `test_statistical_vv` (6/6), `test_units` (12/12), `test_webapp` (8/8).
 - Live browser verification confirmed **0 JS console errors** across Phases A, B, C, Metal Wheel UI controls, and all 6 usability improvements.
 
 ### Current Local State & Switching Macs Note (`2026-12-17`)
-- Local git ref on this Mac was aligned cleanly with `origin/main` before implementing the `2026-12-17` Sankey upgrades; all public code, tests (`199/199`), and `documentation/gemini/HANDOVER.md` are committed and pushed on `origin/main`.
-- Strictly local/gitignored items kept on disk (never committed): updated local case workbook under `data/raw/` (with `.history/` backup), updated `data/raw/database_local/translations.csv`, today's refreshed Sankeys + structure figures under `figures/`, local `params.xlsx`, `documentation/PARAMETER_REFERENCE.md`, and untracked `data/Archiv.zip`.
+- All public code (`src/alloy_elements.py`, `src/figure_style.py`, `src/plot_flows.py`, `src/plot_monte_carlo.py`), unit tests (`tests/test_recovery_db.py`, `200/200`), and `documentation/gemini/HANDOVER.md` are committed and pushed on `origin/main`.
+- Strictly local/gitignored items kept on disk (never committed): updated local case workbook under `data/raw/` (with `.history/` backup), updated `data/raw/database_local/translations.csv`, today's refreshed deterministic & MC Sankeys (`element_quality_sankey.png`, `total.png`, `metal_wheel_sankey_*.png`) under `figures/`, local `params.xlsx`, `documentation/PARAMETER_REFERENCE.md`, and untracked `data/Archiv.zip`.
 - Note for next session: companion Monte Carlo charts (`over_time.png`, `recovery_rate.png`, `material_fate.png`, `pdf_all.png`, `metal_wheel.png`, `metal_wheel_elements.png`) in the local figure folder are still from `2026-12-16` (before adding the Electronics & PCB stage); run `04_run_monte_carlo.py` locally whenever Matthias wants those refreshed too.
 
 ---

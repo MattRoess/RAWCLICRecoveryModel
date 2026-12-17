@@ -1543,6 +1543,115 @@ def test_element_level_metal_wheel_and_tc_splits() -> None:
             run.close()
 
 
+def test_post_smelter_element_partition_and_quality_sankey() -> None:
+    """
+    Verify post-smelter Metal Wheel element partitioning (`partition_smelter_streams`),
+    3-significant-digit mass & percentage formatters (`_format_mass_sig3`, `_format_pct`),
+    and the extended `figure_element_quality_sankey()` (deterministic, Monte Carlo, and
+    clean `None` fallback on non-carrier cases).
+    """
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from src import case_tables, plot_flows
+    from src.alloy_elements import partition_smelter_streams
+    from src.monte_carlo import solve_draws
+    from src.recovery_db import fill_case_from_db
+
+    # 1. 3-significant-digit mass & % formatters (zero scientific notation)
+    assert plot_flows._format_mass_sig3(50_234_000.0, 'kg', 'kt') == '50.2 kt'
+    assert plot_flows._format_mass_sig3(3_491_000.0, 'kg', 'kt') == '3.49 kt'
+    assert plot_flows._format_mass_sig3(61_040.0, 'kg', 'kt') == '61.0 t'
+    assert plot_flows._format_mass_sig3(257_400_000.0, 'kg', 'kt') == '257 kt'
+    assert plot_flows._format_pct(0.9174) == '91.7%'
+    assert plot_flows._format_pct(0.04173) == '4.17%'
+    assert plot_flows._format_pct(0.004051) == '0.405%'
+    assert plot_flows._format_pct(0.000124) == '0.012%'
+    assert plot_flows._format_pct(0.9999) == '100%'
+
+    # 2. Clean None on a case without carrier-linked smelters (`data/reference/template`)
+    _, flows_tpl = plot_flows.replay('data/reference/template')
+    assert plot_flows.figure_element_quality_sankey(
+        'template', flows_tpl, 'kg', 'light', case_folder='data/reference/template',
+    ) is None
+
+    # 3. Synthetic 3-carrier Layer-3 alloy study -> exact mass closure + deterministic & MC figures
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / 'eq_sankey_case'
+        inp = folder / 'input_data'
+        inp.mkdir(parents=True)
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/Flow ID': 'F1-2', 'Substance_main_parent': 'Assembly', 'Value': 10000.0, 'Unit': 'kg'},
+        ]).to_csv(inp / 'inputs.csv', index=False)
+        pd.DataFrame([
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'housing', 'Layer 3': '', 'Layer 4': '', 'Value': 0.50},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'frame', 'Layer 3': '', 'Layer 4': '', 'Value': 0.30},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'coil', 'Layer 3': '', 'Layer 4': '', 'Value': 0.20},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'housing', 'Layer 3': 'EN AW-5754', 'Layer 4': '', 'Value': 1.00},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'frame', 'Layer 3': 'P235GH', 'Layer 4': '', 'Value': 1.00},
+            {'Year': '2030', 'Stock/ID': 'F1-2', 'Layer 1': 'Assembly', 'Layer 2': 'coil', 'Layer 3': 'CW024A', 'Layer 4': '', 'Value': 1.00},
+        ]).to_csv(inp / 'composition.csv', index=False)
+        procs = pd.DataFrame([
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F2-3_al', 'process': 'Sorting', 'technology': 'ECS', 'keyed_at': 'component', 'role': 'intermediate', 'carrier_system': ''},
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F2-4_fe', 'process': 'Sorting', 'technology': 'Magnetic', 'keyed_at': 'component', 'role': 'intermediate', 'carrier_system': ''},
+            {'Input_FlowID': 'F1-2', 'Output_FlowID': 'F2-5_cu', 'process': 'Sorting', 'technology': 'Manual', 'keyed_at': 'component', 'role': 'intermediate', 'carrier_system': ''},
+            {'Input_FlowID': 'F2-3_al', 'Output_FlowID': 'F3-0_al', 'process': 'Al remelting', 'technology': 'Secondary', 'keyed_at': 'material', 'role': 'recovered', 'carrier_system': 'Al_remelting'},
+            {'Input_FlowID': 'F2-3_al', 'Output_FlowID': 'F3-0_dross', 'process': 'Al remelting', 'technology': 'Secondary', 'keyed_at': 'material', 'role': 'loss', 'carrier_system': 'Al_remelting'},
+            {'Input_FlowID': 'F2-4_fe', 'Output_FlowID': 'F4-0_steel', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'material', 'role': 'recovered', 'carrier_system': 'Fe_steel'},
+            {'Input_FlowID': 'F2-4_fe', 'Output_FlowID': 'F4-0_slag', 'process': 'Steelmaking', 'technology': 'EAF', 'keyed_at': 'material', 'role': 'loss', 'carrier_system': 'Fe_steel'},
+            {'Input_FlowID': 'F2-5_cu', 'Output_FlowID': 'F5-0_cu', 'process': 'Cu smelting', 'technology': 'Secondary', 'keyed_at': 'material', 'role': 'recovered', 'carrier_system': 'Cu_smelting'},
+            {'Input_FlowID': 'F2-5_cu', 'Output_FlowID': 'F5-0_slag', 'process': 'Cu smelting', 'technology': 'Secondary', 'keyed_at': 'material', 'role': 'loss', 'carrier_system': 'Cu_smelting'},
+        ])
+        case_tables.write_sheet(str(folder), 'processes', procs)
+        from tools import make_skeleton
+        skel = make_skeleton.build(str(folder), with_tc_type=True)
+        for i, r in skel.iterrows():
+            if r['Input_FlowID'] == 'F1-2':
+                target_out = {'housing': 'F2-3_al', 'frame': 'F2-4_fe', 'coil': 'F2-5_cu'}[r['TC_target_key']]
+                val = '1.0' if r['Output_FlowID'] == target_out else '0.0'
+                skel.at[i, 'value'] = val
+                skel.at[i, 'value_min'] = val
+                skel.at[i, 'value_max'] = val
+                skel.at[i, 'source'] = 'test sorting'
+        case_tables.write_sheet(str(folder), 'TCs', skel)
+        fill_case_from_db(str(folder), fill_metal_wheel_tcs=True)
+
+        _, flows = plot_flows.replay(str(folder))
+        term_res = plot_flows._terminal_resources_from_flows(flows, None)
+        streams = partition_smelter_streams(term_res, str(folder))
+        assert set(streams) == {'Al_remelting', 'Fe_steel', 'Cu_smelting'}
+        for csys, st in streams.items():
+            closure = abs(st.total_in - (st.total_main + st.total_side + st.total_loss))
+            assert closure < 1e-9 * max(1.0, st.total_in), (csys, closure)
+
+        fe_by_el = {e['element']: e for e in streams['Fe_steel'].elements}
+        assert fe_by_el['Si']['main_mass'] == 0.0 and fe_by_el['Si']['loss_mass'] > 0.0
+        al_by_el = {e['element']: e for e in streams['Al_remelting'].elements}
+        assert al_by_el['Fe']['quality_class'] == 'tramp'
+        assert al_by_el['Mg']['quality_class'] == 'functional_alloying'
+
+        fig_det = plot_flows.figure_element_quality_sankey(
+            'eq_sankey', flows, 'kg', 'light', case_folder=str(folder),
+        )
+        assert fig_det is not None
+        det_txt = ' '.join(t.get_text() for t in fig_det.axes[0].texts)
+        assert 'Function' in det_txt and 'Base metal' in det_txt and '%' in det_txt
+        plt.close(fig_det)
+
+        run = solve_draws(str(folder), LAYERS, draws=150, seed=0, scenario='', years='', quiet=True)
+        try:
+            fig_mc = plot_flows.figure_element_quality_sankey(
+                'eq_sankey', run, 'kg', 'light',
+                case_folder=str(folder), tcs=run.tcs, year=2030,
+            )
+            assert fig_mc is not None
+            mc_txt = ' '.join(t.get_text() for t in fig_mc.axes[0].texts)
+            assert 'Function' in mc_txt and 'Base metal' in mc_txt
+            plt.close(fig_mc)
+        finally:
+            run.close()
+
+
 def main() -> int:
     tests = [value for name, value in sorted(globals().items())
              if name.startswith('test_') and callable(value)]

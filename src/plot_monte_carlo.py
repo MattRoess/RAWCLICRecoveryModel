@@ -3481,6 +3481,10 @@ def draw_all(run, deterministic: pd.DataFrame | None, out_dir: str, formats,
                         lambda: plot_flows.figure_metal_wheel_sankey_elements(
                             display, run, unit, theme, last_year,
                             exclude_carriers=True)))
+        figures.append(('element_quality_sankey',
+                        lambda: plot_flows.figure_element_quality_sankey(
+                            display, run, unit, theme,
+                            case_folder=case, tcs=run.tcs, year=last_year)))
     for resource in [None] + chosen(run, resources):
         figures.append((resource or 'total',
                         # bound now, not at call time -- see the pdf loop above.
